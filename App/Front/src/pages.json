@@ -1,0 +1,24 @@
+{
+	"pages": [
+		{
+			"path": "pages/index/index",
+			"style": {
+				"navigationBarTitleText": "团队态势指挥",
+				"navigationStyle": "custom"
+			}
+		},
+		{
+			"path": "pages/map/map",
+			"style": {
+				"navigationBarTitleText": "地图路径规划",
+				"navigationStyle": "custom"
+			}
+		}
+	],
+	"globalStyle": {
+		"navigationBarTextStyle": "black",
+		"navigationBarTitleText": "团队态势指挥",
+		"navigationBarBackgroundColor": "#F8FBFA",
+		"backgroundColor": "#EAF3F1"
+	}
+}

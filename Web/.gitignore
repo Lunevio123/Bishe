@@ -1,0 +1,15 @@
+.cache/
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Generated local DEM/cache artifacts
+*.npy
+*.npz
+*.preview.png
+
+# Runtime history database
+*.sqlite3
+
+# Uploaded map screenshots (generated at runtime)
+data/screenshots/

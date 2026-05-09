@@ -1,0 +1,2873 @@
+<!DOCTYPE html>
+<!--
+  Main command-center frontend for the graduation project.
+  This page is the operational view: team status, route planning, fence
+  management, heat overlays, MQTT-aware alerts, and now history replay.
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>团队态势指挥平台 - 后端数据接入版</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.esm.js"></script>
+  <style>
+    :root {
+      --bg: #edf4f2;
+      --panel: #ffffff;
+      --panel-soft: #f7faf9;
+      --line: #dce8e5;
+      --text: #173f4a;
+      --muted: #6f858d;
+      --brand: #1c6d6a;
+      --brand-soft: #e1f0ee;
+      --warn: #dc8b2b;
+      --warn-soft: #fff1df;
+      --danger: #c64f3d;
+      --danger-soft: #fde9e5;
+      --shadow: 0 18px 42px rgba(25, 65, 72, 0.08);
+      --radius: 18px;
+      font-family: "PingFang SC", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 8% 8%, rgba(28, 109, 106, 0.12), transparent 28%),
+        linear-gradient(180deg, #f6faf9 0%, var(--bg) 100%);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+
+    button,
+    select,
+    textarea {
+      font: inherit;
+    }
+
+    .app {
+      height: 100vh;
+      padding: 18px;
+      display: grid;
+      grid-template-rows: auto 1fr;
+      gap: 14px;
+    }
+
+    .topbar {
+      display: grid;
+      gap: 10px;
+      padding: 14px 18px;
+      border-radius: 22px;
+      background: rgba(255, 255, 255, 0.88);
+      border: 1px solid var(--line);
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(16px);
+    }
+
+    .topbar-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-mark {
+      width: 38px;
+      height: 38px;
+      border-radius: 14px;
+      display: grid;
+      place-items: center;
+      color: white;
+      background: linear-gradient(135deg, var(--brand), #2e928b);
+      font-weight: 800;
+      box-shadow: 0 12px 24px rgba(28, 109, 106, 0.22);
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 22px;
+      line-height: 1.15;
+    }
+
+    .brand p {
+      margin: 3px 0 0;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .status-strip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .scene-strip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .logout-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 5px 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--panel);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s;
+      white-space: nowrap;
+    }
+    .logout-btn:hover {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border-color: var(--danger);
+    }
+
+    .status-chip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 999px;
+      background: var(--panel-soft);
+      border: 1px solid var(--line);
+      font-size: 13px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .scene-chip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 999px;
+      background: linear-gradient(180deg, rgba(225, 240, 238, 0.92), rgba(247, 250, 249, 0.95));
+      border: 1px solid var(--line);
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .scene-chip strong {
+      color: var(--text);
+      font-weight: 800;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--brand);
+    }
+
+    .dot.warn {
+      background: var(--warn);
+    }
+
+    .dot.danger {
+      background: var(--danger);
+    }
+
+    .layout {
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 282px minmax(0, 1fr) 340px;
+      grid-template-rows: minmax(0, 1fr) 188px;
+      gap: 14px;
+      grid-template-areas:
+        "team map side"
+        "team bottom side";
+    }
+
+    .panel {
+      min-height: 0;
+      border-radius: var(--radius);
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid var(--line);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+
+    .panel-head {
+      min-height: 54px;
+      padding: 14px 16px 10px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .panel-title {
+      margin: 0;
+      font-size: 16px;
+      line-height: 1.1;
+    }
+
+    .panel-note {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .pill {
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--brand-soft);
+      color: var(--brand);
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .team-panel {
+      grid-area: team;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .team-summary {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      padding: 12px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .mini-stat {
+      padding: 10px 8px;
+      border-radius: 14px;
+      background: var(--panel-soft);
+      border: 1px solid var(--line);
+      text-align: center;
+    }
+
+    .mini-stat strong {
+      display: block;
+      font-size: 22px;
+      color: var(--brand);
+      line-height: 1;
+    }
+
+    .mini-stat span {
+      display: block;
+      margin-top: 5px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .member-list {
+      overflow-y: scroll;
+      overflow-x: hidden;
+      scrollbar-gutter: stable;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .member-card {
+      padding: 12px;
+      border-radius: 16px;
+      background: var(--panel-soft);
+      border: 1px solid var(--line);
+      cursor: pointer;
+      transition: 0.18s ease;
+    }
+
+    .member-card:hover,
+    .member-card.active {
+      background: #edf7f5;
+      border-color: rgba(28, 109, 106, 0.34);
+      box-shadow: inset 0 0 0 1px rgba(28, 109, 106, 0.16);
+    }
+
+    .member-card.distress {
+      border-color: rgba(198, 79, 61, 0.32);
+      background: var(--danger-soft);
+    }
+
+    .member-card.danger {
+      border-left: 4px solid var(--danger);
+    }
+
+    .member-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .member-id {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      display: grid;
+      place-items: center;
+      background: var(--brand);
+      color: white;
+      font-weight: 800;
+      font-size: 12px;
+      flex: 0 0 auto;
+    }
+
+    .member-card.distress .member-id {
+      background: var(--danger);
+    }
+
+    .member-title {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .member-title strong,
+    .member-title span {
+      display: block;
+    }
+
+    .member-title span {
+      color: var(--muted);
+      font-size: 12px;
+      margin-top: 2px;
+    }
+
+    .state-tag {
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: var(--brand-soft);
+      color: var(--brand);
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .state-tag.warn {
+      background: var(--warn-soft);
+      color: var(--warn);
+    }
+
+    .state-tag.danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+
+    .vitals {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 7px;
+    }
+
+    .vitals.danger-row {
+      margin-top: 8px;
+      padding: 6px 8px;
+      border-radius: 10px;
+      background: rgba(198, 79, 61, 0.08);
+      border: 1px solid rgba(198, 79, 61, 0.18);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--danger);
+      font-weight: 700;
+    }
+
+    .vital {
+      padding: 8px 6px;
+      border-radius: 12px;
+      background: white;
+      border: 1px solid var(--line);
+    }
+
+    .vital span {
+      display: block;
+      color: var(--muted);
+      font-size: 10px;
+    }
+
+    .vital strong {
+      display: block;
+      margin-top: 3px;
+      font-size: 14px;
+      line-height: 1;
+    }
+
+    .map-panel {
+      grid-area: map;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .map-toolbar {
+      padding: 10px 12px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .map-legend {
+      padding: 8px 12px 10px;
+      border-bottom: 1px solid rgba(220, 232, 229, 0.85);
+      background: rgba(247, 250, 249, 0.9);
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.55;
+    }
+
+    .map-legend strong {
+      color: var(--text);
+    }
+
+    .view-switcher,
+    .map-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .tool-btn {
+      border: 0;
+      padding: 8px 12px;
+      border-radius: 12px;
+      color: var(--text);
+      background: var(--panel-soft);
+      border: 1px solid var(--line);
+      font-weight: 700;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .tool-btn.active,
+    .tool-btn.primary {
+      color: white;
+      background: var(--brand);
+      border-color: var(--brand);
+    }
+
+    .tool-btn.warn.active {
+      color: white;
+      background: var(--warn);
+      border-color: var(--warn);
+    }
+
+    .map-canvas {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+      background: #0f1719;
+    }
+
+    .history-drawer-toggle {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      z-index: 18;
+      border: 0;
+      border-radius: 12px;
+      padding: 8px 12px;
+      background: rgba(255, 255, 255, 0.92);
+      color: var(--text);
+      border: 1px solid rgba(220, 232, 229, 0.95);
+      box-shadow: 0 10px 24px rgba(22, 52, 58, 0.12);
+      font-weight: 700;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .history-drawer {
+      position: absolute;
+      top: 56px;
+      right: 14px;
+      width: min(360px, calc(100% - 28px));
+      max-height: calc(100% - 70px);
+      display: flex;
+      flex-direction: column;
+      z-index: 17;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.96);
+      border: 1px solid rgba(220, 232, 229, 0.95);
+      box-shadow: 0 18px 34px rgba(19, 47, 51, 0.16);
+      backdrop-filter: blur(10px);
+      overflow: hidden;
+      transition: transform 0.22s ease, opacity 0.22s ease;
+    }
+
+    .history-drawer.collapsed {
+      transform: translateX(calc(100% + 18px));
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .history-drawer-head {
+      padding: 12px 14px 10px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .history-drawer-head strong {
+      display: block;
+      font-size: 14px;
+    }
+
+    .history-drawer-head span {
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .history-tabs {
+      display: flex;
+      gap: 8px;
+      padding: 10px 12px 8px;
+    }
+
+    .history-tab {
+      border: 0;
+      border-radius: 10px;
+      padding: 8px 10px;
+      background: var(--panel-soft);
+      color: var(--muted);
+      border: 1px solid var(--line);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .history-tab.active {
+      background: var(--brand);
+      border-color: var(--brand);
+      color: white;
+    }
+
+    .history-table-wrap {
+      position: relative;
+      isolation: isolate;
+      padding: 0 12px 12px;
+      overflow: auto;
+      min-height: 0;
+      flex: 1;
+      background: rgba(255, 255, 255, 0.96);
+    }
+
+    .history-table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 12px;
+      table-layout: fixed;
+    }
+
+    .history-table thead {
+      position: sticky;
+      top: 0;
+      z-index: 8;
+    }
+
+    .history-table th,
+    .history-table td {
+      padding: 8px 6px;
+      border-bottom: 1px solid rgba(220, 232, 229, 0.9);
+      text-align: left;
+      vertical-align: top;
+    }
+
+    .history-table th {
+      position: sticky;
+      top: 0;
+      background: rgba(247, 250, 249, 1);
+      color: var(--muted);
+      font-weight: 700;
+      z-index: 9;
+      box-shadow: 0 1px 0 rgba(220, 232, 229, 0.95);
+    }
+
+    .history-table td {
+      position: relative;
+      z-index: 1;
+      background: rgba(255, 255, 255, 0.98);
+    }
+
+    .history-table td strong {
+      color: var(--text);
+      font-size: 12px;
+    }
+
+    .map-viewport {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      cursor: grab;
+      background:
+        linear-gradient(90deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+        linear-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+        radial-gradient(circle at 24% 22%, rgba(28, 109, 106, 0.24), transparent 28%),
+        linear-gradient(180deg, #102023 0%, #0a1113 100%);
+      background-size: 48px 48px, 48px 48px, auto, auto;
+    }
+
+    .map-viewport.dragging {
+      cursor: grabbing;
+    }
+
+    .map-layer {
+      position: absolute;
+      left: 0;
+      top: 0;
+      transform-origin: 0 0;
+    }
+
+    .tile-layer {
+      position: absolute;
+      left: 0;
+      top: 0;
+      overflow: hidden;
+      pointer-events: none;
+      background: #dfe6da;
+    }
+
+    .tile-img {
+      position: absolute;
+      width: 256px;
+      height: 256px;
+      image-rendering: auto;
+    }
+
+    #demImage {
+      display: block;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+
+    #roadImage {
+      position: absolute;
+      left: 0;
+      top: 0;
+      pointer-events: none;
+      opacity: 0.86;
+      mix-blend-mode: screen;
+    }
+
+    #mapOverlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+
+    .side-panel {
+      grid-area: side;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .side-scroll {
+      overflow-y: scroll;
+      overflow-x: hidden;
+      scrollbar-gutter: stable;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .detail-card,
+    .rescue-card {
+      padding: 14px;
+      border-radius: 16px;
+      background: var(--panel-soft);
+      border: 1px solid var(--line);
+    }
+
+    .rescue-card {
+      padding: 16px;
+      border-radius: 18px;
+      background:
+        radial-gradient(circle at top right, rgba(220, 139, 43, 0.16), transparent 34%),
+        var(--panel-soft);
+      border: 1px solid rgba(220, 139, 43, 0.2);
+    }
+
+    .detail-card h3,
+    .rescue-card h3 {
+      margin: 0 0 4px;
+      font-size: 16px;
+    }
+
+    .detail-card p,
+    .rescue-card p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .select-grid {
+      margin-top: 14px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .select-field label {
+      display: block;
+      color: var(--muted);
+      font-size: 12px;
+      margin-bottom: 6px;
+    }
+
+    .input {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: white;
+      padding: 10px 12px;
+      font: inherit;
+      color: var(--text);
+    }
+
+    textarea.input {
+      min-height: 82px;
+      resize: vertical;
+    }
+
+    .action-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      border: 0;
+      border-radius: 12px;
+      padding: 10px 14px;
+      color: var(--text);
+      background: var(--panel-soft);
+      border: 1px solid var(--line);
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .btn.primary {
+      background: var(--brand);
+      color: white;
+      border-color: var(--brand);
+    }
+
+    .btn.danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border-color: rgba(198, 79, 61, 0.18);
+    }
+
+    .route-summary {
+      margin-top: 12px;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 7px;
+    }
+
+    .route-metric {
+      padding: 9px 10px;
+      border-radius: 11px;
+      background: white;
+      border: 1px solid var(--line);
+    }
+
+    .route-metric span,
+    .route-metric strong {
+      display: block;
+    }
+
+    .route-metric span {
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .route-metric strong {
+      margin-top: 3px;
+      font-size: 13px;
+    }
+
+    .history-vitals {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 7px;
+    }
+
+    .bottom {
+      grid-area: bottom;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .bottom > .panel {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .list {
+      flex: 1;
+      min-height: 0;
+      padding: 10px 12px 14px;
+      overflow-y: scroll;
+      overflow-x: hidden;
+      scrollbar-gutter: stable;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .member-list::-webkit-scrollbar,
+    .side-scroll::-webkit-scrollbar,
+    .list::-webkit-scrollbar {
+      width: 10px;
+    }
+
+    .member-list::-webkit-scrollbar-track,
+    .side-scroll::-webkit-scrollbar-track,
+    .list::-webkit-scrollbar-track {
+      background: rgba(220, 232, 229, 0.85);
+      border-radius: 999px;
+    }
+
+    .member-list::-webkit-scrollbar-thumb,
+    .side-scroll::-webkit-scrollbar-thumb,
+    .list::-webkit-scrollbar-thumb {
+      background: rgba(28, 109, 106, 0.42);
+      border-radius: 999px;
+      border: 2px solid rgba(220, 232, 229, 0.88);
+    }
+
+    .row {
+      padding: 10px 12px;
+      border-radius: 14px;
+      background: var(--panel-soft);
+      border: 1px solid var(--line);
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: center;
+    }
+
+    .row strong {
+      font-size: 13px;
+    }
+
+    .row span {
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    @media (max-width: 1180px) {
+      body {
+        overflow: auto;
+      }
+
+      .app {
+        height: auto;
+      }
+
+      .topbar-row {
+        align-items: flex-start;
+        flex-direction: column;
+      }
+
+      .status-strip {
+        justify-content: flex-start;
+      }
+
+      .scene-strip {
+        overflow-x: auto;
+        padding-bottom: 2px;
+      }
+
+      .layout {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto;
+        grid-template-areas:
+          "map"
+          "side"
+          "team"
+          "bottom";
+      }
+
+      .map-canvas {
+        min-height: 420px;
+      }
+
+      .bottom {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="topbar-row">
+        <div class="brand">
+          <div class="brand-mark">指</div>
+          <div>
+            <h1>团队态势指挥平台</h1>
+            <p>实时定位 / 指挥调度 / 应急响应</p>
+          </div>
+        </div>
+        <div class="status-strip">
+          <div class="status-chip"><span id="mqttDot" class="dot warn"></span><span id="mqttStatus">连接中</span></div>
+          <div class="status-chip">在线 <span id="onlineCount">0</span> 人</div>
+          <div class="status-chip"><span class="dot warn"></span>告警 <span id="alertCount">0</span> 条</div>
+          <div class="status-chip"><span class="dot danger"></span>出围栏 <span id="fenceAlarmCount">0</span> 人</div>
+          <div class="status-chip" id="clock">--:--:--</div>
+          <button class="logout-btn" id="logoutBtn" title="退出登录">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/></svg>
+            退出
+          </button>
+        </div>
+      </div>
+      <div class="scene-strip" aria-live="polite">
+        <div class="scene-chip"><strong>位置</strong><span id="sceneLocation">湘潭市</span></div>
+        <div class="scene-chip"><strong>坐标</strong><span id="sceneCenter">--</span></div>
+        <div class="scene-chip"><strong>天气</strong><span id="sceneWeather">加载中</span></div>
+        <div class="scene-chip"><strong>风</strong><span id="sceneWind">--</span></div>
+        <div class="scene-chip"><strong>降水</strong><span id="sceneRain">--</span></div>
+        <div class="scene-chip"><strong>更新</strong><span id="sceneUpdated">--</span></div>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="panel team-panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">队员状态</h2>
+            <p class="panel-note">GPS 与生命体征</p>
+          </div>
+          <span class="pill"><span id="teamCount">0</span> 人</span>
+        </div>
+        <div class="team-summary">
+          <div class="mini-stat"><strong id="statOnline">0</strong><span>在线</span></div>
+          <div class="mini-stat"><strong id="statWarn">0</strong><span>预警</span></div>
+          <div class="mini-stat"><strong id="statDanger">0</strong><span>危险</span></div>
+        </div>
+        <div class="member-list" id="memberList"></div>
+      </section>
+
+      <section class="panel map-panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">团队地图</h2>
+            <p class="panel-note">位置、围栏、路线集中展示</p>
+          </div>
+          <span class="pill" id="mapModeLabel">队员位置</span>
+        </div>
+        <div class="map-toolbar">
+          <div class="view-switcher">
+            <button class="tool-btn active" data-mode="members">队员位置</button>
+            <button class="tool-btn" data-mode="route">救援路线</button>
+            <button class="tool-btn" data-mode="history">历史轨迹</button>
+            <button class="tool-btn warn" data-mode="heat">热力分布</button>
+          </div>
+          <div class="map-actions">
+            <button class="tool-btn warn" id="heatLayerBtn">热力：疲劳</button>
+            <button class="tool-btn" id="baseLayerBtn">底图：混合</button>
+            <button class="tool-btn" id="resetViewBtn">重置视图</button>
+            <button class="tool-btn primary" id="locateAllBtn">定位全队</button>
+          </div>
+        </div>
+        <div class="map-legend" id="mapLegend">队员模式：点击左侧成员卡片可快速聚焦。热力模式下会按疲劳、地形风险或复合风险显示不同深浅。</div>
+        <div class="map-canvas" id="mapCanvas">
+          <button class="history-drawer-toggle" id="historyDrawerToggle" type="button">历史面板</button>
+          <aside class="history-drawer collapsed" id="historyDrawer">
+            <div class="history-drawer-head">
+              <div>
+                <strong>历史记录</strong>
+                <span id="historyDrawerMeta">请选择队员后查询</span>
+              </div>
+            </div>
+            <div class="history-tabs">
+              <button class="history-tab active" id="historyTrackTab" type="button">轨迹记录</button>
+              <button class="history-tab" id="historyVitalsTab" type="button">体征记录</button>
+            </div>
+            <div class="history-table-wrap">
+              <table class="history-table" id="historyTrackTable"></table>
+              <table class="history-table" id="historyVitalsTable" style="display:none;"></table>
+            </div>
+          </aside>
+          <div class="map-viewport" id="mapViewport">
+            <div class="map-layer" id="mapLayer">
+              <div class="tile-layer" id="tileLayer"></div>
+              <img id="demImage" alt="DEM terrain preview" />
+              <img id="roadImage" alt="road overlay" />
+            </div>
+            <canvas id="mapOverlay"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <aside class="panel side-panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">指挥调度</h2>
+            <p class="panel-note">救援规划与任务下发</p>
+          </div>
+          <span class="pill" id="selectedBadge">--</span>
+        </div>
+        <div class="side-scroll">
+          <div class="rescue-card">
+            <h3>救援路线规划</h3>
+            <p>选择救援人员和目标人员后，按安全优先策略自动生成主备路线。</p>
+            <div class="select-grid">
+              <div class="select-field">
+                <label>救援人员</label>
+                <select class="input" id="rescueSelect"></select>
+              </div>
+              <div class="select-field">
+                <label>目标人员</label>
+                <select class="input" id="targetSelect"></select>
+              </div>
+            </div>
+            <div class="action-row" style="margin-top: 14px;">
+              <button class="btn primary" id="generateRouteBtn">生成路线</button>
+              <button class="btn" id="clearRouteBtn">清空路线</button>
+            </div>
+            <div class="route-summary">
+              <div class="route-metric"><span>距离</span><strong id="routeDistance">--</strong></div>
+              <div class="route-metric"><span>预计</span><strong id="routeEta">--</strong></div>
+              <div class="route-metric"><span>主备</span><strong id="routeCount">--</strong></div>
+              <div class="route-metric"><span>路网</span><strong id="routeRoadSupport">--</strong></div>
+            </div>
+          </div>
+
+          <div class="detail-card">
+            <h3>任务下发</h3>
+            <p>消息将写入平台并通过 MQTT 调度主题发送。</p>
+            <div class="form" style="margin-top: 12px;">
+              <select class="input" id="commandTarget"></select>
+              <select class="input" id="commandType">
+                <option value="任务指令">任务指令</option>
+                <option value="集结呼叫">集结呼叫</option>
+                <option value="位置共享">位置共享</option>
+              </select>
+              <textarea class="input" id="commandMessage">按当前编组继续推进，每 3 分钟回传一次定位。</textarea>
+              <button class="btn primary" id="sendCommandBtn">发送指令</button>
+            </div>
+          </div>
+
+          <div class="detail-card">
+            <h3>电子围栏</h3>
+            <p id="fenceText">当前围栏：--</p>
+            <div class="action-row" style="margin-top: 12px;">
+              <button class="btn primary" id="startFenceBtn">开始绘制</button>
+              <button class="btn" id="finishFenceBtn">完成围栏</button>
+              <button class="btn danger" id="clearFenceBtn">清除围栏</button>
+            </div>
+          </div>
+
+          <div class="detail-card">
+            <h3>历史轨迹回放</h3>
+            <p>查询队员历史轨迹并在地图上回放移动过程。</p>
+            <div class="select-grid" style="margin-top: 12px;">
+              <div class="select-field">
+                <label>回放队员</label>
+                <select class="input" id="historyMemberSelect"></select>
+              </div>
+              <div class="select-field">
+                <label>时间范围</label>
+                <select class="input" id="historyRangeSelect">
+                  <option value="15">最近 15 分钟</option>
+                  <option value="30" selected>最近 30 分钟</option>
+                  <option value="60">最近 60 分钟</option>
+                  <option value="120">最近 120 分钟</option>
+                </select>
+              </div>
+            </div>
+            <div class="action-row" style="margin-top: 12px;">
+              <button class="btn primary" id="loadHistoryBtn">查询轨迹</button>
+              <button class="btn" id="playHistoryBtn">开始回放</button>
+              <button class="btn" id="clearHistoryBtn">清除轨迹</button>
+            </div>
+            <div class="route-summary">
+              <div class="route-metric"><span>采样点</span><strong id="historySamples">--</strong></div>
+              <div class="route-metric"><span>历史距离</span><strong id="historyDistance">--</strong></div>
+              <div class="route-metric"><span>时间段</span><strong id="historyWindow">--</strong></div>
+              <div class="route-metric"><span>回放</span><strong id="historyState">待查询</strong></div>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <section class="bottom">
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">实时告警</h2>
+              <p class="panel-note">最近 5 条</p>
+            </div>
+          </div>
+          <div class="list" id="alertList"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">历史消息任务</h2>
+              <p class="panel-note">最近平台下发与任务消息</p>
+            </div>
+          </div>
+          <div class="list" id="commandList"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/js/utils.js"></script>
+  <script src="/static/js/coords.js"></script>
+  <script>
+    // Frontend state is centralized here because the command-center page mixes
+    // map interaction, route planning, live telemetry and history replay.
+    const API_BASE = "/api";
+    const state = {
+      snapshot: null,
+      selectedId: "",
+      mapMode: "members",
+      heatMode: "fatigue",
+      route: null,
+      dashboardReady: false,
+      streamStarted: false,
+      firstFocusDone: false,
+      routePlannedAt: "",
+      history: {
+        memberId: "",
+        memberName: "",
+        points: [],
+        summary: null,
+        playing: false,
+        playbackIndex: 0,
+        lastAdvanceAt: 0,
+        drawerOpen: false,
+        view: "track"
+      },
+      fenceDraft: {
+        active: false,
+        points: [],
+        hoverPoint: null
+      },
+      map: {
+        demInfo: null,
+        labels: [],
+        hazards: [],
+        imageLoaded: false,
+        imageWidth: 0,
+        imageHeight: 0,
+        scale: 1,
+        minScale: 0.2,
+        maxScale: 24,
+        coverScale: 1,
+        offsetX: 0,
+        offsetY: 0,
+        dragStartX: 0,
+        dragStartY: 0,
+        dragging: false,
+        baseLayer: "hybrid",
+        tileInfo: null
+      }
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const viewport = $("mapViewport");
+    const layer = $("mapLayer");
+    const tileLayer = $("tileLayer");
+    const demImage = $("demImage");
+    const roadImage = $("roadImage");
+    const overlay = $("mapOverlay");
+    const ctx = overlay.getContext("2d");
+
+    function formatClock() {
+      $("clock").textContent = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+    }
+
+    function renderSceneStatus(snapshot) {
+      const scene = snapshot.scene || {};
+      const location = scene.location || {};
+      const weather = scene.weather || {};
+      const center = location.centerWGS84 || [];
+      $("sceneLocation").textContent = `${location.region || "湖南省"} · ${location.name || "湘潭市"}`;
+      $("sceneCenter").textContent = center.length ? `${center[1].toFixed(3)}°N ${center[0].toFixed(3)}°E` : "--";
+
+      if (weather.available) {
+        $("sceneWeather").textContent = `${weather.condition} ${weather.temperatureC}°C`;
+        $("sceneWind").textContent = `${weather.windSpeedKmh} km/h · ${weather.windDirectionDeg}°`;
+        $("sceneRain").textContent = `${weather.precipitationMm} mm`;
+        $("sceneUpdated").textContent = formatSceneTime(weather.observedAt || scene.updatedAt);
+      } else {
+        $("sceneWeather").textContent = "天气暂不可用";
+        $("sceneWind").textContent = "--";
+        $("sceneRain").textContent = "--";
+        $("sceneUpdated").textContent = formatSceneTime(scene.updatedAt);
+      }
+    }
+
+    function getRisk(member) {
+      if (member.distress) return "danger";
+      if (member.riskLevel === "high") return "warn";
+      return "normal";
+    }
+
+    function normalizedToPixel(point) {
+      return [
+        point[0] * state.map.imageWidth * state.map.scale + state.map.offsetX,
+        point[1] * state.map.imageHeight * state.map.scale + state.map.offsetY
+      ];
+    }
+
+    function screenToNormalized(clientX, clientY) {
+      const rect = viewport.getBoundingClientRect();
+      const localX = (clientX - rect.left - state.map.offsetX) / state.map.scale;
+      const localY = (clientY - rect.top - state.map.offsetY) / state.map.scale;
+      return [
+        clamp(localX / state.map.imageWidth, 0, 1),
+        clamp(localY / state.map.imageHeight, 0, 1)
+      ];
+    }
+
+    function metersToScreenPixels(meters) {
+      const bounds = state.map.demInfo?.boundsWGS84;
+      if (!bounds) return meters / 2;
+      const centerLat = (bounds[1] + bounds[3]) / 2;
+      const widthMeters = Math.max((bounds[2] - bounds[0]) * 111320 * Math.cos(centerLat * Math.PI / 180), 1);
+      const heightMeters = Math.max((bounds[3] - bounds[1]) * 111320, 1);
+      const pxPerMeter = ((state.map.imageWidth * state.map.scale / widthMeters) + (state.map.imageHeight * state.map.scale / heightMeters)) / 2;
+      return meters * pxPerMeter;
+    }
+
+    function normalizedToLngLat(point) {
+      const bounds = state.map.demInfo.boundsWGS84;
+      return [
+        bounds[0] + point[0] * (bounds[2] - bounds[0]),
+        bounds[3] - point[1] * (bounds[3] - bounds[1])
+      ];
+    }
+
+    function lngLatToNormalized(lng, lat) {
+      const bounds = state.map.demInfo.boundsWGS84;
+      return [
+        (lng - bounds[0]) / Math.max(bounds[2] - bounds[0], 1e-9),
+        (bounds[3] - lat) / Math.max(bounds[3] - bounds[1], 1e-9)
+      ];
+    }
+
+    function updateBaseLayerButton() {
+      const label = state.map.baseLayer === "dem" ? "DEM" : state.map.baseLayer === "osm" ? "OSM" : "混合";
+      $("baseLayerBtn").textContent = `底图：${label}`;
+    }
+
+    function updateHeatLayerButton() {
+      const labels = { fatigue: "疲劳", terrain: "地形风险", composite: "复合风险" };
+      $("heatLayerBtn").textContent = `热力：${labels[state.heatMode] || "疲劳"}`;
+      $("heatLayerBtn").style.display = state.mapMode === "heat" ? "inline-flex" : "none";
+    }
+
+    function renderMapLegend() {
+      let text = "队员模式：点击左侧成员卡片可快速聚焦。";
+      if (state.mapMode === "heat") {
+        if (state.heatMode === "terrain") {
+          text = "地形风险热力：黄表示轻度风险，橙表示湿滑沟谷或中度风险，红表示高危险区。文字说明：湿滑沟谷、陡坡风险、脊线暴露。";
+        } else if (state.heatMode === "composite") {
+          text = "复合风险热力：融合疲劳与地形风险。颜色越深，表示队员疲劳更高且环境危险系数更大。";
+        } else {
+          text = "疲劳热力：绿色为低疲劳，黄色为中疲劳，橙红为高疲劳，紫色为危急疲劳。颜色越深表示疲劳值越高。";
+        }
+      } else if (state.mapMode === "route") {
+        text = "路线模式：深蓝为主路线，浅蓝虚线为备用路线。系统优先保障安全，再考虑时间、路网和其他地形因素。";
+      } else if (state.mapMode === "history") {
+        text = "历史轨迹：橙色线表示历史移动路径，圆点为当前回放位置。可按不同时间范围查询并回放队员移动过程。";
+      }
+      $("mapLegend").textContent = text;
+    }
+
+    function updateBaseLayerVisibility() {
+      const showDem = state.map.baseLayer === "dem" || state.map.baseLayer === "hybrid";
+      const showTiles = state.map.baseLayer === "osm" || state.map.baseLayer === "hybrid";
+      demImage.style.opacity = showDem ? (state.map.baseLayer === "hybrid" ? "0.64" : "1") : "0";
+      tileLayer.style.display = showTiles ? "block" : "none";
+      roadImage.style.display = showDem || showTiles ? "block" : "none";
+      updateBaseLayerButton();
+    }
+
+    function chooseTileZoom() {
+      const info = state.map.tileInfo;
+      if (!info || !info.available) return null;
+      const ratio = state.map.scale / Math.max(state.map.minScale, 1e-9);
+      const preferredMax = Math.max(info.minZoom, Math.min(info.maxZoom, 15));
+      if (ratio > 3.8 && info.maxZoom >= 16) return 16;
+      if (ratio > 2.2) return Math.max(info.minZoom, Math.min(preferredMax, 15));
+      if (ratio > 1.35) return Math.max(info.minZoom, Math.min(preferredMax, 14));
+      return Math.max(info.minZoom, Math.min(preferredMax, 13));
+    }
+
+    function drawTiles() {
+      if (!state.map.imageLoaded || !state.map.tileInfo || state.map.baseLayer === "dem") {
+        tileLayer.replaceChildren();
+        return;
+      }
+
+      const zoom = chooseTileZoom();
+      if (zoom === null) return;
+
+      tileLayer.style.width = `${state.map.imageWidth}px`;
+      tileLayer.style.height = `${state.map.imageHeight}px`;
+
+      const left = Math.max(0, (-state.map.offsetX) / state.map.scale);
+      const top = Math.max(0, (-state.map.offsetY) / state.map.scale);
+      const right = Math.min(state.map.imageWidth, (viewport.clientWidth - state.map.offsetX) / state.map.scale);
+      const bottom = Math.min(state.map.imageHeight, (viewport.clientHeight - state.map.offsetY) / state.map.scale);
+
+      const nw = normalizedToLngLat([left / state.map.imageWidth, top / state.map.imageHeight]);
+      const se = normalizedToLngLat([right / state.map.imageWidth, bottom / state.map.imageHeight]);
+      const [x0, y0] = lngLatToTile(nw[0], nw[1], zoom);
+      const [x1, y1] = lngLatToTile(se[0], se[1], zoom);
+      const minX = Math.floor(Math.min(x0, x1)) - 1;
+      const maxX = Math.ceil(Math.max(x0, x1)) + 1;
+      const minY = Math.floor(Math.min(y0, y1)) - 1;
+      const maxY = Math.ceil(Math.max(y0, y1)) + 1;
+
+      const fragment = document.createDocumentFragment();
+      for (let x = minX; x <= maxX; x += 1) {
+        for (let y = minY; y <= maxY; y += 1) {
+          const [lngA, latA] = tileToLngLat(x, y, zoom);
+          const [lngB, latB] = tileToLngLat(x + 1, y + 1, zoom);
+          const n0 = lngLatToNormalized(lngA, latA);
+          const n1 = lngLatToNormalized(lngB, latB);
+          const tileLeft = n0[0] * state.map.imageWidth;
+          const tileTop = n0[1] * state.map.imageHeight;
+          const tileWidth = (n1[0] - n0[0]) * state.map.imageWidth;
+          const tileHeight = (n1[1] - n0[1]) * state.map.imageHeight;
+          if (tileLeft > state.map.imageWidth || tileTop > state.map.imageHeight || tileLeft + tileWidth < 0 || tileTop + tileHeight < 0) continue;
+
+          const img = document.createElement("img");
+          img.className = "tile-img";
+          img.src = `/tiles/${zoom}/${x}/${y}.png`;
+          img.loading = "lazy";
+          img.onerror = () => {
+            img.style.display = "none";
+          };
+          img.style.left = `${tileLeft}px`;
+          img.style.top = `${tileTop}px`;
+          img.style.width = `${tileWidth}px`;
+          img.style.height = `${tileHeight}px`;
+          fragment.appendChild(img);
+        }
+      }
+      tileLayer.replaceChildren(fragment);
+    }
+
+    function constrainMapTransform() {
+      if (!state.map.imageLoaded) return;
+      const scaledWidth = state.map.imageWidth * state.map.scale;
+      const scaledHeight = state.map.imageHeight * state.map.scale;
+
+      if (scaledWidth <= viewport.clientWidth) {
+        state.map.offsetX = (viewport.clientWidth - scaledWidth) / 2;
+      } else {
+        const minOffsetX = viewport.clientWidth - scaledWidth;
+        state.map.offsetX = clamp(state.map.offsetX, minOffsetX, 0);
+      }
+
+      if (scaledHeight <= viewport.clientHeight) {
+        state.map.offsetY = (viewport.clientHeight - scaledHeight) / 2;
+      } else {
+        const minOffsetY = viewport.clientHeight - scaledHeight;
+        state.map.offsetY = clamp(state.map.offsetY, minOffsetY, 0);
+      }
+    }
+
+    function applyTransform() {
+      constrainMapTransform();
+      layer.style.transform = `translate(${state.map.offsetX}px, ${state.map.offsetY}px) scale(${state.map.scale})`;
+      roadImage.style.opacity = String(Math.max(0.54, Math.min(0.9, 0.58 + Math.log2(state.map.scale / state.map.minScale + 1) * 0.1)));
+      updateBaseLayerVisibility();
+      drawTiles();
+      drawOverlay(performance.now());
+    }
+
+    function redrawCanvasSize() {
+      const dpr = window.devicePixelRatio || 1;
+      overlay.width = Math.max(1, Math.round(viewport.clientWidth * dpr));
+      overlay.height = Math.max(1, Math.round(viewport.clientHeight * dpr));
+      overlay.style.width = `${viewport.clientWidth}px`;
+      overlay.style.height = `${viewport.clientHeight}px`;
+      drawOverlay(performance.now());
+    }
+
+    function fitImageToViewport() {
+      if (!state.map.imageLoaded) return;
+      const scaleX = viewport.clientWidth / state.map.imageWidth;
+      const scaleY = viewport.clientHeight / state.map.imageHeight;
+      const coverScale = Math.max(scaleX, scaleY) * 1.02;
+      state.map.coverScale = coverScale;
+      state.map.scale = coverScale;
+      state.map.minScale = coverScale;
+      state.map.maxScale = coverScale * 32;
+      state.map.offsetX = (viewport.clientWidth - state.map.imageWidth * state.map.scale) / 2;
+      state.map.offsetY = (viewport.clientHeight - state.map.imageHeight * state.map.scale) / 2;
+      applyTransform();
+    }
+
+    function focusOnPoints(points) {
+      if (!state.map.imageLoaded || !points.length) {
+        fitImageToViewport();
+        return;
+      }
+      const xs = points.map((item) => item[0]);
+      const ys = points.map((item) => item[1]);
+      const minX = clamp(Math.min(...xs) - 0.03, 0, 1);
+      const maxX = clamp(Math.max(...xs) + 0.03, 0, 1);
+      const minY = clamp(Math.min(...ys) - 0.04, 0, 1);
+      const maxY = clamp(Math.max(...ys) + 0.04, 0, 1);
+      const width = Math.max((maxX - minX) * state.map.imageWidth, 40);
+      const height = Math.max((maxY - minY) * state.map.imageHeight, 40);
+      const paddingX = 56;
+      const paddingY = 48;
+      const scaleX = Math.max(1, viewport.clientWidth - paddingX * 2) / width;
+      const scaleY = Math.max(1, viewport.clientHeight - paddingY * 2) / height;
+      state.map.scale = clamp(Math.min(scaleX, scaleY), state.map.coverScale, state.map.maxScale);
+      const centerX = (minX + maxX) / 2 * state.map.imageWidth;
+      const centerY = (minY + maxY) / 2 * state.map.imageHeight;
+      state.map.offsetX = viewport.clientWidth / 2 - centerX * state.map.scale;
+      state.map.offsetY = viewport.clientHeight / 2 - centerY * state.map.scale;
+      applyTransform();
+    }
+
+    function drawFence(snapshot) {
+      const fence = snapshot?.fence;
+      if (!fence?.enabled || !Array.isArray(fence.path) || !fence.path.length) return;
+      ctx.save();
+      ctx.beginPath();
+      fence.path.forEach((point, index) => {
+        const [x, y] = normalizedToPixel(point);
+        if (index === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.closePath();
+      const routeMode = state.mapMode === "route";
+      ctx.fillStyle = routeMode ? "rgba(17, 122, 74, 0.07)" : "rgba(17, 122, 74, 0.16)";
+      ctx.fill();
+
+      ctx.save();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = routeMode ? "rgba(255, 255, 255, 0.42)" : "rgba(255, 255, 255, 0.72)";
+      ctx.lineWidth = routeMode ? 3.4 : 5.2;
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.strokeStyle = routeMode ? "rgba(12, 112, 72, 0.62)" : "rgba(8, 122, 76, 0.98)";
+      ctx.lineWidth = routeMode ? 1.8 : 2.6;
+      ctx.setLineDash([7, 6]);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawFenceDraft() {
+      if (!state.fenceDraft.active || !state.fenceDraft.points.length) return;
+      const points = state.fenceDraft.hoverPoint ? [...state.fenceDraft.points, state.fenceDraft.hoverPoint] : state.fenceDraft.points;
+      ctx.save();
+      ctx.beginPath();
+      points.forEach((point, index) => {
+        const [x, y] = normalizedToPixel(point);
+        if (index === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.78)";
+      ctx.lineWidth = 5;
+      ctx.setLineDash([]);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(5, 126, 78, 0.98)";
+      ctx.lineWidth = 2.8;
+      ctx.setLineDash([6, 5]);
+      ctx.stroke();
+
+      state.fenceDraft.points.forEach((point, index) => {
+        const [x, y] = normalizedToPixel(point);
+        ctx.beginPath();
+        ctx.fillStyle = index === 0 ? "rgba(232, 166, 52, 0.98)" : "rgba(3, 136, 84, 0.98)";
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.94)";
+        ctx.lineWidth = 2;
+        ctx.arc(x, y, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
+
+    function currentLabelBudget() {
+      const ratio = state.map.scale / Math.max(state.map.minScale, 1e-9);
+      if (ratio < 1.15) return 12;
+      if (ratio < 1.6) return 24;
+      if (ratio < 2.2) return 48;
+      return 96;
+    }
+
+    function selectVisibleLabels(labels, minDistance) {
+      const selected = [];
+      labels.forEach((label) => {
+        const [x, y] = normalizedToPixel(label.point);
+        const overlap = selected.some((existing) => {
+          const dx = existing.x - x;
+          const dy = existing.y - y;
+          return dx * dx + dy * dy < minDistance * minDistance;
+        });
+        if (!overlap) {
+          selected.push({ label, x, y });
+        }
+      });
+      return selected;
+    }
+
+    function drawHazards(time) {
+      if (!state.map.hazards.length) return;
+      const pulse = (Math.sin(time / 480) + 1) / 2;
+      const ratio = state.map.scale / Math.max(state.map.minScale, 1e-9);
+      const zones = state.map.hazards
+        .slice()
+        .sort((left, right) => right.severity - left.severity)
+        .slice(0, ratio < 1.2 ? 5 : ratio < 1.8 ? 7 : 10);
+      zones.forEach((zone) => {
+        const routeMode = state.mapMode === "route";
+        const alpha = (routeMode ? 0.06 : 0.12) + zone.severity * (routeMode ? 0.1 : 0.18) + pulse * 0.04;
+        const borderAlpha = (routeMode ? 0.18 : 0.35) + zone.severity * (routeMode ? 0.18 : 0.35);
+        ctx.beginPath();
+        zone.path.forEach((point, index) => {
+          const [x, y] = normalizedToPixel(point);
+          if (index === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.closePath();
+        ctx.fillStyle = `rgba(255, 94, 94, ${alpha.toFixed(3)})`;
+        ctx.strokeStyle = `rgba(255, 181, 181, ${borderAlpha.toFixed(3)})`;
+        ctx.lineWidth = routeMode ? 1.1 : 1.5;
+        ctx.fill();
+        ctx.stroke();
+
+        if (ratio > (routeMode ? 1.22 : 1.05)) {
+          const [lx, ly] = normalizedToPixel(zone.anchor);
+          ctx.save();
+          ctx.font = "11px 'Microsoft YaHei UI'";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.strokeStyle = routeMode ? "rgba(44, 12, 12, 0.66)" : "rgba(30,16,16,0.86)";
+          ctx.lineWidth = 3;
+          ctx.strokeText(zone.label, lx + 5, ly);
+          ctx.fillStyle = routeMode ? "rgba(255, 221, 221, 0.82)" : "rgba(255, 226, 226, 0.96)";
+          ctx.fillText(zone.label, lx + 5, ly);
+          ctx.restore();
+        }
+      });
+    }
+
+    function drawLabels() {
+      if (!state.map.labels.length) return;
+      const colors = {
+        place: "rgba(255,255,255,0.92)",
+        road: "rgba(255,232,178,0.9)",
+        water: "rgba(168,230,255,0.95)",
+        hospital: "rgba(255,186,186,0.95)",
+        police: "rgba(170,206,255,0.95)",
+        clinic: "rgba(255,205,205,0.92)"
+      };
+      const routeMode = state.mapMode === "route";
+      const ratio = state.map.scale / Math.max(state.map.minScale, 1e-9);
+      const minDistance = routeMode ? (ratio < 1.4 ? 64 : 48) : ratio < 1.3 ? 56 : ratio < 2.0 ? 38 : 24;
+      const preferred = state.map.labels
+        .filter((label) => !routeMode || label.kind === "place" || label.kind === "water")
+        .slice(0, currentLabelBudget());
+      const visible = selectVisibleLabels(preferred, minDistance);
+      visible.forEach(({ label, x, y }) => {
+        ctx.save();
+        const isPlace = label.kind === "place";
+        ctx.font = `${isPlace ? 12 : 10}px 'Microsoft YaHei UI'`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.strokeStyle = routeMode ? "rgba(14,20,22,0.56)" : "rgba(14,20,22,0.78)";
+        ctx.lineWidth = 3;
+        ctx.strokeText(label.text, x + 5, y);
+        ctx.fillStyle = colors[label.kind] || "rgba(232,238,244,0.82)";
+        ctx.globalAlpha = routeMode ? 0.68 : 0.92;
+        ctx.fillText(label.text, x + 5, y);
+        ctx.restore();
+      });
+    }
+
+    function drawRouteSegment(from, to, color, width, alpha, dash = []) {
+      const [x1, y1] = normalizedToPixel(from);
+      const [x2, y2] = normalizedToPixel(to);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.setLineDash([]);
+      ctx.strokeStyle = "rgba(7, 12, 14, 0.56)";
+      ctx.lineWidth = width + 3;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.setLineDash(dash);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawRouteLabel(point, text, color, active = false) {
+      const [x, y] = normalizedToPixel(point);
+      ctx.save();
+      ctx.font = "bold 12px 'Microsoft YaHei UI'";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const paddingX = 7;
+      const width = ctx.measureText(text).width + paddingX * 2;
+      const height = 22;
+      const bx = x - width / 2;
+      const by = y - height / 2;
+      ctx.fillStyle = active ? color : "rgba(242, 247, 252, 0.94)";
+      ctx.strokeStyle = active ? "rgba(255,255,255,0.94)" : "rgba(198, 214, 230, 0.96)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, width, height, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = active ? "#fff" : "#33546c";
+      ctx.fillText(text, x, y + 0.5);
+      ctx.restore();
+    }
+
+    function drawTerrainHeat(time) {
+      if (!state.map.hazards.length) return;
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      state.map.hazards.forEach((zone) => {
+        const [x, y] = normalizedToPixel(zone.anchor);
+        const severity = Number(zone.severity) || 0.5;
+        const radius = Math.max(36, Math.min(240, metersToScreenPixels(420 + severity * 760) * (1 + Math.sin(time / 900 + severity * 8) * 0.04)));
+        const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+        gradient.addColorStop(0, `rgba(255, 92, 74, ${0.18 + severity * 0.22})`);
+        gradient.addColorStop(0.32, `rgba(255, 178, 88, ${0.11 + severity * 0.14})`);
+        gradient.addColorStop(0.7, `rgba(255, 224, 118, ${0.05 + severity * 0.08})`);
+        gradient.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = gradient;
+        ctx.fill();
+      });
+      ctx.restore();
+    }
+
+    function drawFatigueHeat(snapshot, time) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      snapshot.members.forEach((member) => {
+        const score = Number(member.fatigueScore) || 0;
+        if (score < 8) return;
+        const [x, y] = normalizedToPixel(member.point);
+        const radius = Math.max(26, Math.min(220, metersToScreenPixels(member.kernelMeters || 260) * 1.45 * (1 + Math.sin(time / 800 + score * 0.04) * 0.04)));
+        const heading = (member.heading || 0) * Math.PI / 180;
+        const spread = (22 + score * 0.18) * Math.PI / 180;
+        const length = radius * Math.min(2.0, 0.92 + (member.speedMps || 0) * 0.44);
+        const fanStart = heading - Math.PI / 2 - spread;
+        const fanEnd = heading - Math.PI / 2 + spread;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.arc(x, y, length, fanStart, fanEnd);
+        ctx.closePath();
+        ctx.fillStyle = fatigueColor(score, 0.04 + score / 2500);
+        ctx.fill();
+
+        const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+        gradient.addColorStop(0, fatigueColor(score, 0.18 + score / 300));
+        gradient.addColorStop(0.28, fatigueColor(score, 0.12 + score / 700));
+        gradient.addColorStop(0.62, score >= 70 ? `rgba(255, 130, 72, ${0.08 + score / 1400})` : `rgba(255, 210, 82, ${0.06 + score / 1800})`);
+        gradient.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = gradient;
+        ctx.fill();
+      });
+      ctx.restore();
+    }
+
+    function drawHeat(snapshot, time) {
+      if (state.mapMode !== "heat") return;
+      // The command-center heat view is intentionally split into three
+      // operator-friendly layers so the user can reason about fatigue and
+      // terrain independently before looking at the fused risk picture.
+      if (state.heatMode === "terrain") {
+        drawTerrainHeat(time);
+        return;
+      }
+      if (state.heatMode === "composite") {
+        drawTerrainHeat(time);
+        drawFatigueHeat(snapshot, time);
+        return;
+      }
+      drawFatigueHeat(snapshot, time);
+    }
+
+    function simplifyPathForView(path, targetPoints) {
+      if (!path || path.length <= targetPoints) return path || [];
+      const step = Math.max(1, Math.ceil(path.length / targetPoints));
+      const points = [];
+      for (let index = 0; index < path.length; index += step) points.push(path[index]);
+      if (points[points.length - 1] !== path[path.length - 1]) points.push(path[path.length - 1]);
+      return points;
+    }
+
+    function drawSmoothRoutePath(points, style) {
+      if (!points || points.length < 2) return;
+      const screenPoints = points.map(normalizedToPixel);
+      const trace = () => {
+        ctx.beginPath();
+        ctx.moveTo(screenPoints[0][0], screenPoints[0][1]);
+        for (let index = 1; index < screenPoints.length - 1; index += 1) {
+          const current = screenPoints[index];
+          const next = screenPoints[index + 1];
+          ctx.quadraticCurveTo(current[0], current[1], (current[0] + next[0]) / 2, (current[1] + next[1]) / 2);
+        }
+        const last = screenPoints[screenPoints.length - 1];
+        ctx.lineTo(last[0], last[1]);
+      };
+
+      ctx.save();
+      ctx.globalAlpha = style.alpha;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+
+      // Glow effect for primary route
+      if (style.glow) {
+        ctx.shadowColor = "rgba(0, 168, 50, 0.38)";
+        ctx.shadowBlur = 14;
+      }
+
+      trace();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = style.casing || "rgba(255,255,255,0.84)";
+      ctx.lineWidth = style.width + 3.5;
+      ctx.stroke();
+
+      ctx.shadowBlur = 0;
+
+      trace();
+      ctx.setLineDash(style.dash);
+      ctx.strokeStyle = style.color;
+      ctx.lineWidth = style.width;
+      ctx.stroke();
+
+      // Direction arrows along the route (like Gaode Maps)
+      if (style.arrows && screenPoints.length >= 2) {
+        let distAcc = 0;
+        for (let index = 1; index < screenPoints.length; index += 1) {
+          const [x1, y1] = screenPoints[index - 1];
+          const [x2, y2] = screenPoints[index];
+          const segLen = Math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2);
+          distAcc += segLen;
+          if (distAcc >= 48) {
+            const mx = (x1 + x2) / 2;
+            const my = (y1 + y2) / 2;
+            const angle = Math.atan2(y2 - y1, x2 - x1);
+            ctx.save();
+            ctx.translate(mx, my);
+            ctx.rotate(angle);
+            ctx.beginPath();
+            ctx.moveTo(5, 0);
+            ctx.lineTo(-3, -2.5);
+            ctx.lineTo(-3, 2.5);
+            ctx.closePath();
+            ctx.fillStyle = "rgba(255,255,255,0.94)";
+            ctx.fill();
+            ctx.restore();
+            distAcc = 0;
+          }
+        }
+      }
+
+      ctx.restore();
+    }
+
+    function drawRoutePath() {
+      if (!state.route?.routes?.length || state.mapMode !== "route") return;
+      const styles = {
+        primary:   { color: "#00a832", width: 5.2, alpha: 0.98, dash: [],       target: 108, casing: "rgba(255,255,255,0.92)", glow: true,  arrows: true  },
+        alternate_1:{ color: "#7dcc9a", width: 3.0, alpha: 0.62, dash: [6, 6],  target: 96,  casing: "rgba(255,255,255,0.80)", glow: false, arrows: false },
+        alternate_2:{ color: "#b8e0c8", width: 2.6, alpha: 0.52, dash: [3, 6],  target: 96,  casing: "rgba(250,252,250,0.78)", glow: false, arrows: false }
+      };
+      state.route.routes.forEach((route) => {
+        const style = styles[route.kind] || styles.primary;
+        drawSmoothRoutePath(simplifyPathForView(route.path, style.target), style);
+        if (route.path?.length) {
+          const labelIndex = route.kind === "primary" ? Math.floor(route.path.length * 0.36) : route.kind === "alternate_1" ? Math.floor(route.path.length * 0.5) : Math.floor(route.path.length * 0.64);
+          const eta = route.summary?.estimated_time_min ? `${route.summary.estimated_time_min}分钟` : "";
+          const planName = route.kind === "primary" ? "方案 1" : route.kind === "alternate_1" ? "方案 2" : "方案 3";
+          drawRouteLabel(route.path[Math.max(0, Math.min(route.path.length - 1, labelIndex))], `${planName} ${eta}`.trim(), style.color, route.kind === "primary");
+        }
+      });
+
+      // Start / end markers for primary route
+      const primaryRoute = state.route.routes.find(r => r.kind === "primary");
+      if (primaryRoute?.path?.length) {
+        const start = normalizedToPixel(primaryRoute.path[0]);
+        const end = normalizedToPixel(primaryRoute.path[primaryRoute.path.length - 1]);
+        [[start, true], [end, false]].forEach(([[x, y], isStart]) => {
+          ctx.save();
+          // Pulse ring
+          ctx.beginPath();
+          ctx.fillStyle = isStart ? "rgba(0, 168, 50, 0.15)" : "rgba(225, 70, 60, 0.15)";
+          ctx.arc(x, y, 18, 0, Math.PI * 2);
+          ctx.fill();
+          // Main dot
+          ctx.beginPath();
+          ctx.fillStyle = isStart ? "#00a832" : "#e1463c";
+          ctx.strokeStyle = "#fff";
+          ctx.lineWidth = 2.5;
+          ctx.arc(x, y, isStart ? 7 : 8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          // Label
+          ctx.font = "bold 11px 'Microsoft YaHei UI'";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "#fff";
+          ctx.fillText(isStart ? "起" : "终", x, y + 0.5);
+          ctx.restore();
+        });
+      }
+    }
+
+    function drawHistoryPath() {
+      if (state.mapMode !== "history" || !state.history.points.length) return;
+      // Replay uses the same projected preview coordinates as the live map so
+      // we can animate history without introducing a second map stack.
+      const points = simplifyPathForView(state.history.points.map((item) => item.point), 120);
+      drawSmoothRoutePath(points, {
+        color: "#ff8d3a",
+        width: 4.2,
+        alpha: 0.96,
+        dash: [],
+        casing: "rgba(255,255,255,0.92)"
+      });
+
+      const playbackIndex = Math.max(0, Math.min(state.history.points.length - 1, state.history.playbackIndex));
+      const current = state.history.points[playbackIndex];
+      if (!current) return;
+      const [x, y] = normalizedToPixel(current.point);
+      ctx.save();
+      ctx.beginPath();
+      ctx.fillStyle = "rgba(255, 141, 58, 0.96)";
+      ctx.strokeStyle = "rgba(255,255,255,0.92)";
+      ctx.lineWidth = 2;
+      ctx.arc(x, y, 7.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = "bold 12px 'Microsoft YaHei UI'";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.strokeStyle = "rgba(8,12,14,0.88)";
+      ctx.lineWidth = 3;
+      const label = `${current.memberName} ${formatTime(current.createdAt)}`;
+      ctx.strokeText(label, x + 12, y);
+      ctx.fillStyle = "rgba(255,247,238,0.96)";
+      ctx.fillText(label, x + 12, y);
+      ctx.restore();
+    }
+
+    function drawMembers(snapshot, time = 0) {
+      const zoomRatio = state.map.scale / Math.max(state.map.minScale, 1e-9);
+      const routeMode = state.mapMode === "route";
+      const rescueId = state.route?.rescueId || "";
+      const targetId = state.route?.targetId || "";
+      snapshot.members.forEach((member) => {
+        const [x, y] = normalizedToPixel(member.point);
+        const risk = getRisk(member);
+        const isSelected = member.id === state.selectedId;
+        const isRouteFocus = member.id === rescueId || member.id === targetId;
+        const isDanger = risk === "danger";
+        const color = isDanger ? "rgba(225, 90, 77, 0.98)" : risk === "warn" ? "rgba(234, 166, 61, 0.98)" : "rgba(33, 192, 151, 0.98)";
+        const markerColor = routeMode && isRouteFocus
+          ? member.id === rescueId
+            ? "rgba(29, 208, 152, 0.98)"
+            : "rgba(245, 176, 71, 0.98)"
+          : color;
+        const haloRadius = routeMode ? (isRouteFocus ? 17 : 0) : isSelected ? 15 : 0;
+        const dotRadius = routeMode ? (isRouteFocus ? 8.6 : 7) : isSelected ? 8.2 : 7;
+        const outerRadius = routeMode ? (isRouteFocus ? 12 : 11.5) : 11.5;
+        const textVisible = routeMode ? isRouteFocus : zoomRatio > 1.08 || isSelected || state.mapMode !== "heat";
+
+        ctx.save();
+        ctx.globalAlpha = routeMode && !isRouteFocus ? 0.34 : 1;
+
+        // Breathing halo for danger state
+        if (isDanger) {
+          const breathe = 16 + Math.sin(time / 350) * 5;
+          ctx.beginPath();
+          ctx.fillStyle = "rgba(225, 90, 77, 0.16)";
+          ctx.arc(x, y, breathe, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.fillStyle = "rgba(225, 90, 77, 0.07)";
+          ctx.arc(x, y, breathe + 8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        if (haloRadius > 0) {
+          ctx.beginPath();
+          ctx.fillStyle = "rgba(255,255,255,0.14)";
+          ctx.arc(x, y, haloRadius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.beginPath();
+        ctx.fillStyle = "rgba(8, 12, 14, 0.88)";
+        ctx.arc(x, y, outerRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.fillStyle = markerColor;
+        ctx.strokeStyle = "rgba(255,255,255,0.88)";
+        ctx.lineWidth = routeMode ? (isRouteFocus ? 2.2 : 1.4) : isSelected ? 2.1 : 1.4;
+        ctx.arc(x, y, dotRadius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        if (textVisible) {
+          const label = routeMode
+            ? `${member.id === rescueId ? "救援" : "目标"} · ${member.name}`
+            : `${member.name}`;
+          ctx.font = routeMode ? "bold 12px 'Microsoft YaHei UI'" : "bold 11px 'Microsoft YaHei UI'";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.strokeStyle = "rgba(8,12,14,0.9)";
+          ctx.lineWidth = 3;
+          ctx.strokeText(label, x + 12, y);
+          ctx.fillStyle = routeMode
+            ? member.id === rescueId
+              ? "rgba(181, 255, 228, 0.98)"
+              : "rgba(255, 226, 177, 0.98)"
+            : "rgba(255,255,255,0.96)";
+          ctx.fillText(label, x + 12, y);
+        }
+        ctx.restore();
+      });
+    }
+
+    function drawOverlay(time = 0) {
+      const dpr = window.devicePixelRatio || 1;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, overlay.width / dpr, overlay.height / dpr);
+      if (!state.snapshot || !state.map.imageLoaded) return;
+      drawHeat(state.snapshot, time);
+      drawFence(state.snapshot);
+      drawFenceDraft();
+      drawRoutePath();
+      drawHistoryPath();
+      drawMembers(state.snapshot, time);
+      drawLabels();
+    }
+
+    function animate(time) {
+      if (state.history.playing && state.history.points.length > 1 && time - state.history.lastAdvanceAt >= 480) {
+        const nextIndex = state.history.playbackIndex + 1;
+        if (nextIndex >= state.history.points.length) {
+          state.history.playbackIndex = state.history.points.length - 1;
+          state.history.playing = false;
+          $("playHistoryBtn").textContent = "重新回放";
+        } else {
+          state.history.playbackIndex = nextIndex;
+        }
+        state.history.lastAdvanceAt = time;
+        renderHistory();
+      }
+      drawOverlay(time);
+      state.map.animationFrame = requestAnimationFrame(animate);
+    }
+
+    function zoomAt(clientX, clientY, factor) {
+      const rect = viewport.getBoundingClientRect();
+      const px = clientX - rect.left;
+      const py = clientY - rect.top;
+      const imageX = (px - state.map.offsetX) / state.map.scale;
+      const imageY = (py - state.map.offsetY) / state.map.scale;
+      const nextScale = clamp(state.map.scale * factor, state.map.minScale, state.map.maxScale);
+      state.map.offsetX = px - imageX * nextScale;
+      state.map.offsetY = py - imageY * nextScale;
+      state.map.scale = nextScale;
+      applyTransform();
+    }
+
+    function bindMapInteractions() {
+      viewport.addEventListener("click", (event) => {
+        if (!state.fenceDraft.active || !state.map.imageLoaded) return;
+        state.fenceDraft.points.push(screenToNormalized(event.clientX, event.clientY));
+        renderFence(state.snapshot || { fence: null });
+        drawOverlay(performance.now());
+      });
+
+      viewport.addEventListener("mousedown", (event) => {
+        if (state.fenceDraft.active) return;
+        state.map.dragging = true;
+        state.map.dragStartX = event.clientX - state.map.offsetX;
+        state.map.dragStartY = event.clientY - state.map.offsetY;
+        viewport.classList.add("dragging");
+      });
+
+      window.addEventListener("mousemove", (event) => {
+        if (state.fenceDraft.active && state.map.imageLoaded) {
+          state.fenceDraft.hoverPoint = screenToNormalized(event.clientX, event.clientY);
+          drawOverlay(performance.now());
+        }
+        if (!state.map.dragging) return;
+        state.map.offsetX = event.clientX - state.map.dragStartX;
+        state.map.offsetY = event.clientY - state.map.dragStartY;
+        applyTransform();
+      });
+
+      window.addEventListener("mouseup", () => {
+        state.map.dragging = false;
+        viewport.classList.remove("dragging");
+      });
+
+      viewport.addEventListener("dblclick", async (event) => {
+        if (!state.fenceDraft.active) return;
+        event.preventDefault();
+        await finishFenceDrawing();
+      });
+
+      viewport.addEventListener("contextmenu", (event) => {
+        if (!state.fenceDraft.active) return;
+        event.preventDefault();
+        state.fenceDraft.points.pop();
+        drawOverlay(performance.now());
+      });
+
+      viewport.addEventListener(
+        "wheel",
+        (event) => {
+          if (state.fenceDraft.active) return;
+          event.preventDefault();
+          zoomAt(event.clientX, event.clientY, event.deltaY < 0 ? 1.12 : 0.9);
+        },
+        { passive: false }
+      );
+
+      window.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && state.fenceDraft.active) {
+          state.fenceDraft.active = false;
+          state.fenceDraft.points = [];
+          state.fenceDraft.hoverPoint = null;
+          renderFence(state.snapshot || { fence: null });
+          drawOverlay(performance.now());
+        }
+      });
+
+      window.addEventListener("resize", () => {
+        redrawCanvasSize();
+        if (state.map.imageLoaded) fitImageToViewport();
+      });
+    }
+
+    async function loadMapScene() {
+      const response = await fetch(`${API_BASE}/dem-info`);
+      const info = await response.json();
+      if (!response.ok || !info.success) throw new Error(info.message || "地图加载失败");
+      state.map.demInfo = info;
+      state.map.tileInfo = info.tiles || null;
+      state.map.labels = info.labels || [];
+      state.map.hazards = info.hazards || [];
+      updateBaseLayerVisibility();
+
+      await new Promise((resolve, reject) => {
+        demImage.onload = () => {
+          state.map.imageLoaded = true;
+          state.map.imageWidth = demImage.naturalWidth;
+          state.map.imageHeight = demImage.naturalHeight;
+          redrawCanvasSize();
+          fitImageToViewport();
+          if (info.roadsLoaded) roadImage.src = `${API_BASE}/roads-preview?t=${Date.now()}`;
+          resolve();
+        };
+        demImage.onerror = () => reject(new Error("DEM 预览加载失败"));
+        demImage.src = `${API_BASE}/dem-preview?t=${Date.now()}`;
+      });
+    }
+
+    function renderTopStatus(snapshot) {
+      const mqttConnected = Boolean(snapshot.mqtt?.connected);
+      $("mqttDot").className = `dot ${mqttConnected ? "" : "warn"}`;
+      $("mqttStatus").textContent = mqttConnected ? "MQTT 在线" : "MQTT 离线";
+      $("onlineCount").textContent = snapshot.members.length;
+      $("alertCount").textContent = snapshot.alerts.length;
+      $("fenceAlarmCount").textContent = snapshot.analysis?.overview?.outOfFenceCount ?? 0;
+      $("teamCount").textContent = snapshot.members.length;
+      $("statOnline").textContent = snapshot.analysis?.overview?.onlineCount ?? snapshot.members.length;
+      $("statWarn").textContent = snapshot.analysis?.overview?.warnCount || 0;
+      $("statDanger").textContent = snapshot.analysis?.overview?.dangerCount || 0;
+      renderSceneStatus(snapshot);
+    }
+
+    function renderSelects(snapshot) {
+      const members = snapshot.members || [];
+      const options = members.map((member) => `<option value="${member.id}">${escapeHtml(member.name)}</option>`).join("");
+      const allOptions = `<option value="ALL">全队</option>${options}`;
+      const rescueValue = $("rescueSelect").value || members[1]?.id || members[0]?.id || "";
+      const targetValue = $("targetSelect").value || members[0]?.id || "";
+      const commandValue = $("commandTarget").value || "ALL";
+      const historyValue = $("historyMemberSelect").value || state.selectedId || members[0]?.id || "";
+
+      $("rescueSelect").innerHTML = options;
+      $("targetSelect").innerHTML = options;
+      $("commandTarget").innerHTML = allOptions;
+      $("historyMemberSelect").innerHTML = options;
+
+      $("rescueSelect").value = members.some((member) => member.id === rescueValue) ? rescueValue : members[0]?.id || "";
+      $("targetSelect").value = members.some((member) => member.id === targetValue) ? targetValue : members[0]?.id || "";
+      $("commandTarget").value = commandValue === "ALL" || members.some((member) => member.id === commandValue) ? commandValue : "ALL";
+      $("historyMemberSelect").value = members.some((member) => member.id === historyValue) ? historyValue : members[0]?.id || "";
+    }
+
+    function renderMembers(snapshot) {
+      if (!snapshot.members.length) {
+        $("memberList").innerHTML = `<div class="row"><div><strong>暂无队员</strong><br><span>等待后端数据</span></div><span>--</span></div>`;
+        return;
+      }
+
+      state.selectedId = snapshot.members.some((member) => member.id === state.selectedId) ? state.selectedId : snapshot.members[0].id;
+      const selected = snapshot.members.find((member) => member.id === state.selectedId);
+      $("selectedBadge").textContent = selected ? `${selected.name}` : "--";
+
+      $("memberList").innerHTML = snapshot.members
+        .map((member) => {
+          const risk = getRisk(member);
+          const tag = risk === "danger" ? "危险" : risk === "warn" ? "预警" : "在线";
+          const tagClass = risk;
+          return `
+            <article class="member-card ${member.id === state.selectedId ? "active" : ""} ${member.distress ? "distress" : ""} ${risk === "danger" ? "danger" : ""}" data-member-id="${member.id}">
+              <div class="member-top">
+                <div class="member-id">${escapeHtml(member.name.slice(0, 1))}</div>
+                <div class="member-title">
+                  <strong>${escapeHtml(member.name)}</strong>
+                  <span>${escapeHtml(member.id)} · ${escapeHtml(member.role)}</span>
+                </div>
+                <span class="state-tag ${tagClass}">${tag}</span>
+              </div>
+              <div class="vitals">
+                <div class="vital"><span>心率</span><strong>${member.heartRate}</strong></div>
+                <div class="vital"><span>血氧</span><strong>${member.bloodOxygen}%</strong></div>
+                <div class="vital"><span>体温</span><strong>${member.temperature}°C</strong></div>
+              </div>
+              ${risk === "danger" ? `<div class="vitals danger-row">⚠ 体征异常，请立即关注</div>` : ""}
+            </article>
+          `;
+        })
+        .join("");
+
+      document.querySelectorAll("[data-member-id]").forEach((element) => {
+        element.addEventListener("click", () => {
+          state.selectedId = element.dataset.memberId;
+          renderAll();
+          const selectedMember = state.snapshot?.members.find((member) => member.id === state.selectedId);
+          if (selectedMember) focusOnPoints([selectedMember.point]);
+        });
+      });
+    }
+
+    function renderMap(snapshot) {
+      const heatLabels = { fatigue: "疲劳热力", terrain: "地形风险", composite: "复合风险" };
+      $("mapModeLabel").textContent = state.mapMode === "route" ? "救援路线" : state.mapMode === "history" ? "历史轨迹" : state.mapMode === "heat" ? (heatLabels[state.heatMode] || "热力分布") : "队员位置";
+      document.querySelectorAll("[data-mode]").forEach((button) => {
+        button.classList.toggle("active", button.dataset.mode === state.mapMode);
+      });
+      updateHeatLayerButton();
+      renderMapLegend();
+      drawOverlay(performance.now());
+
+      if (!state.firstFocusDone && snapshot.members.length && state.map.imageLoaded) {
+        focusOnPoints(snapshot.members.map((member) => member.point));
+        state.firstFocusDone = true;
+      }
+    }
+
+    function renderFence(snapshot) {
+      const fence = snapshot.fence;
+      if (state.fenceDraft.active) {
+        $("fenceText").textContent = `绘制中：已添加 ${state.fenceDraft.points.length} 个点，双击地图完成，右键撤销上一个点。`;
+        updateFenceButtons();
+        return;
+      }
+      if (!fence?.enabled) {
+        $("fenceText").textContent = "当前围栏：未启用";
+        updateFenceButtons();
+        return;
+      }
+      const outCount = snapshot.analysis?.overview?.outOfFenceCount || 0;
+      const fenceLabel = fence.shape === "polygon" ? `多边形 ${fence.path?.length || 0} 点` : `圆形 ${fence.radius} 米`;
+      $("fenceText").textContent = outCount > 0 ? `当前围栏：${fenceLabel}，有 ${outCount} 人越界` : `当前围栏：${fenceLabel}，全员在栏内`;
+      updateFenceButtons();
+    }
+
+    function renderRoute() {
+      if (!state.route?.summary) {
+        $("routeDistance").textContent = "--";
+        $("routeEta").textContent = "--";
+        $("routeCount").textContent = "--";
+        $("routeRoadSupport").textContent = "--";
+        return;
+      }
+      const summary = state.route.summary;
+      const routeCount = (state.route.routes || []).length;
+      const roadSupport = Math.round((summary.road_support || 0) * 100);
+
+      $("routeDistance").textContent = `${summary.distance_km} km`;
+      $("routeEta").textContent = `${summary.estimated_time_min} 分钟`;
+      $("routeCount").textContent = `${routeCount} 条`;
+      $("routeRoadSupport").textContent = `${roadSupport}%`;
+    }
+
+    function renderHistory() {
+      const summary = state.history.summary;
+      $("historyDrawer").classList.toggle("collapsed", !state.history.drawerOpen);
+      $("historyTrackTab").classList.toggle("active", state.history.view === "track");
+      $("historyVitalsTab").classList.toggle("active", state.history.view === "vitals");
+      $("historyTrackTable").style.display = state.history.view === "track" ? "table" : "none";
+      $("historyVitalsTable").style.display = state.history.view === "vitals" ? "table" : "none";
+
+      if (!summary) {
+        $("historySamples").textContent = "--";
+        $("historyDistance").textContent = "--";
+        $("historyWindow").textContent = "--";
+        $("historyState").textContent = state.history.playing ? "回放中" : "待查询";
+        $("historyDrawerMeta").textContent = "请选择队员后查询";
+        $("historyTrackTable").innerHTML = "";
+        $("historyVitalsTable").innerHTML = "";
+        return;
+      }
+      $("historySamples").textContent = `${summary.samples}`;
+      $("historyDistance").textContent = `${summary.distanceKm} km`;
+      $("historyWindow").textContent = `${$("historyRangeSelect").value} 分钟`;
+      $("historyState").textContent = state.history.playing ? `回放 ${state.history.playbackIndex + 1}/${summary.samples}` : "已加载";
+      $("historyDrawerMeta").textContent = `${state.history.memberName || "队员"} · ${summary.samples} 点 · ${summary.distanceKm} km`;
+
+      $("historyTrackTable").innerHTML = `
+        <thead>
+          <tr><th>时间</th><th>位置</th><th>速度</th><th>疲劳</th></tr>
+        </thead>
+        <tbody>
+          ${(state.history.points || []).slice().reverse().map((point) => `
+            <tr>
+              <td><strong>${formatTime(point.createdAt)}</strong></td>
+              <td>${point.wgs84[1].toFixed(6)}, ${point.wgs84[0].toFixed(6)}</td>
+              <td>${point.speedMps} m/s</td>
+              <td>${Math.round(point.fatigueScore)}</td>
+            </tr>
+          `).join("")}
+        </tbody>
+      `;
+
+      $("historyVitalsTable").innerHTML = `
+        <thead>
+          <tr><th>时间</th><th>心率</th><th>血氧</th><th>体温</th><th>疲劳</th></tr>
+        </thead>
+        <tbody>
+          ${(state.history.points || []).slice().reverse().map((point) => `
+            <tr>
+              <td><strong>${formatTime(point.createdAt)}</strong></td>
+              <td>${Math.round(point.heartRate)} bpm</td>
+              <td>${point.bloodOxygen}%</td>
+              <td>${point.temperature}°C</td>
+              <td>${Math.round(point.fatigueScore)}</td>
+            </tr>
+          `).join("")}
+        </tbody>
+      `;
+    }
+
+    function renderLists(snapshot) {
+      $("alertList").innerHTML = snapshot.alerts.length
+        ? snapshot.alerts
+            .slice(0, 5)
+            .map(
+              (alert) => `
+                <div class="row">
+                  <div><strong>${escapeHtml(alert.type)}</strong><br><span>${escapeHtml(alert.memberName)} · ${escapeHtml(alert.message)}</span></div>
+                  <span>${escapeHtml(alert.level)}</span>
+                </div>
+              `
+            )
+            .join("")
+        : `<div class="row"><div><strong>暂无告警</strong><br><span>队伍状态平稳</span></div><span>--</span></div>`;
+
+      $("commandList").innerHTML = snapshot.commands.length
+        ? snapshot.commands
+            .slice(0, 8)
+            .map(
+              (command) => `
+                <div class="row">
+                  <div><strong>${escapeHtml(command.type)} · ${escapeHtml(command.targetName)}</strong><br><span>${escapeHtml(command.message)}</span></div>
+                  <span>${formatTime(command.createdAt)}</span>
+                </div>
+              `
+            )
+            .join("")
+        : `<div class="row"><div><strong>暂无任务</strong><br><span>等待历史消息写入</span></div><span>--</span></div>`;
+    }
+
+    function renderAll() {
+      if (!state.snapshot) return;
+      renderTopStatus(state.snapshot);
+      renderSelects(state.snapshot);
+      renderMembers(state.snapshot);
+      renderMap(state.snapshot);
+      renderFence(state.snapshot);
+      renderRoute();
+      renderHistory();
+      renderLists(state.snapshot);
+    }
+
+    function wgs84ToPreview(lng, lat, bounds) {
+      if (!bounds || lng == null || lat == null) return [0.5, 0.5];
+      const [minLng, minLat, maxLng, maxLat] = bounds;
+      const nx = (lng - minLng) / Math.max(maxLng - minLng, 1e-9);
+      const ny = (maxLat - lat) / Math.max(maxLat - minLat, 1e-9);
+      return [Math.max(0, Math.min(1, nx)), Math.max(0, Math.min(1, ny))];
+    }
+
+    function mqttPayloadToMember(payload) {
+      const danger = payload.danger === 1;
+      const hr = payload.heart_rate;
+      const spo2 = payload.blood_oxygen;
+      const temp = payload.temperature;
+      let status = "online";
+      if (danger || hr > 130 || spo2 < 90 || temp <= 35.0 || temp >= 38.5) status = "sos";
+      else if (hr > 115 || spo2 < 93 || temp >= 37.5) status = "warning";
+
+      const bounds = state.map.demInfo?.boundsWGS84;
+      const point = wgs84ToPreview(payload.longitude, payload.latitude, bounds);
+
+      return {
+        id: payload.worker_id,
+        name: payload.name || payload.worker_id,
+        role: payload.worker_id === "E01" ? "队长" : "队员",
+        lng: payload.longitude,
+        lat: payload.latitude,
+        point: point,
+        heartRate: Math.round(hr),
+        bloodOxygen: Math.round(spo2 * 10) / 10,
+        temperature: Math.round(temp * 10) / 10,
+        fatigueScore: Math.max(0, Math.min(100, Math.round((hr - 60) * 0.8))),
+        riskLevel: status === "sos" ? "critical" : status === "warning" ? "high" : "normal",
+        distress: danger || status === "sos",
+        heading: payload.heading || 45,
+        speedMps: payload.speedMps || 0.5,
+        trend: 0,
+        kernelMeters: 260,
+        vitals: {
+          heartRate: hr,
+          spo2: spo2,
+          temperature: temp,
+          danger: payload.danger
+        }
+      };
+    }
+
+    function handleMqttPayload(payload) {
+      if (!state.snapshot) return;
+      let list = [];
+      if (payload && typeof payload === "object") {
+        if (payload.type === "member_status" && Array.isArray(payload.members)) {
+          list = payload.members;
+        } else if (payload.worker_id) {
+          list = [payload];
+        }
+      }
+      list.forEach((p) => {
+        const member = mqttPayloadToMember(p);
+        const idx = state.snapshot.members.findIndex((m) => m.id === member.id);
+        if (idx >= 0) {
+          state.snapshot.members[idx] = member;
+        } else {
+          state.snapshot.members.push(member);
+        }
+      });
+      if (list.length) renderAll();
+    }
+
+    function connectFrontMqtt() {
+      if (typeof mqtt === "undefined") {
+        console.warn("[MQTT] mqtt.js not loaded");
+        return;
+      }
+      if (mqttFrontClient) return;
+      try {
+        mqttFrontClient = mqtt.connect(MQTT_BROKER, {
+          clientId: MQTT_CLIENT_ID,
+          username: MQTT_USERNAME,
+          password: MQTT_PASSWORD,
+          reconnectPeriod: 8000,
+          connectTimeout: 15000,
+          rejectUnauthorized: false
+        });
+        mqttFrontClient.on("connect", () => {
+          mqttFrontConnected = true;
+          mqttFrontClient.subscribe(MQTT_TOPIC, (err) => {
+            if (err) console.warn("[MQTT] subscribe failed:", err.message);
+          });
+        });
+        mqttFrontClient.on("message", (_topic, message) => {
+          try {
+            const payload = JSON.parse(new TextDecoder().decode(message));
+            handleMqttPayload(payload);
+          } catch (e) {
+            console.warn("[MQTT] parse error:", e);
+          }
+        });
+        mqttFrontClient.on("error", (err) => {
+          mqttFrontConnected = false;
+          console.warn("[MQTT] error:", err.message);
+        });
+        mqttFrontClient.on("offline", () => {
+          mqttFrontConnected = false;
+        });
+      } catch (err) {
+        console.warn("[MQTT] connect exception:", err.message);
+      }
+    }
+
+    async function fetchDashboard() {
+      const response = await fetch(`${API_BASE}/dashboard`);
+      if (!response.ok) throw new Error("指挥中心数据获取失败");
+      const data = await response.json();
+      if (!state.snapshot) {
+        state.snapshot = data;
+      } else {
+        // Preserve front-MQTT members; update everything else from HTTP
+        const existingMembers = mqttFrontConnected ? state.snapshot.members : [];
+        state.snapshot = data;
+        if (mqttFrontConnected && existingMembers.length) {
+          // Merge: HTTP members as base, front-MQTT members override
+          const memberMap = {};
+          state.snapshot.members.forEach((m) => (memberMap[m.id] = m));
+          existingMembers.forEach((m) => (memberMap[m.id] = m));
+          state.snapshot.members = Object.values(memberMap);
+        }
+      }
+      renderAll();
+    }
+
+    function connectStream() {
+      if (state.streamStarted) return;
+      state.streamStarted = true;
+      const source = new EventSource(`${API_BASE}/stream`);
+      source.addEventListener("snapshot", (event) => {
+        const data = JSON.parse(event.data);
+        if (!state.snapshot) {
+          state.snapshot = data;
+        } else {
+          const existingMembers = mqttFrontConnected ? state.snapshot.members : [];
+          state.snapshot = data;
+          if (mqttFrontConnected && existingMembers.length) {
+            const memberMap = {};
+            state.snapshot.members.forEach((m) => (memberMap[m.id] = m));
+            existingMembers.forEach((m) => (memberMap[m.id] = m));
+            state.snapshot.members = Object.values(memberMap);
+          }
+        }
+        renderAll();
+      });
+      source.onerror = () => {
+        console.warn("dashboard stream reconnecting");
+      };
+    }
+
+    async function sendCommand() {
+      const body = {
+        targetId: $("commandTarget").value,
+        type: $("commandType").value,
+        message: $("commandMessage").value.trim()
+      };
+      if (!body.message) {
+        alert("请输入指令内容");
+        return;
+      }
+
+      const response = await fetch(`${API_BASE}/commands`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      if (!response.ok) {
+        alert("指令发送失败，请检查后端服务");
+        return;
+      }
+      state.snapshot = await response.json();
+      renderAll();
+    }
+
+    async function exportMapToPng() {
+      const vw = viewport.clientWidth;
+      const vh = viewport.clientHeight;
+      const c = document.createElement("canvas");
+      c.width = vw;
+      c.height = vh;
+      const cx = c.getContext("2d");
+      if (!cx) return "";
+
+      // Fill background
+      cx.fillStyle = "#e8e8e8";
+      cx.fillRect(0, 0, vw, vh);
+
+      const vpr = viewport.getBoundingClientRect();
+
+      function drawEl(el) {
+        if (!el.complete || !el.naturalWidth) return;
+        const r = el.getBoundingClientRect();
+        cx.drawImage(el, r.left - vpr.left, r.top - vpr.top, r.width, r.height);
+      }
+
+      // Draw OSM tiles
+      tileLayer.querySelectorAll("img").forEach(drawEl);
+
+      // Draw DEM preview
+      drawEl(demImage);
+
+      // Draw road overlay
+      if (roadImage.complete && roadImage.naturalWidth) {
+        cx.globalAlpha = 0.7;
+        drawEl(roadImage);
+        cx.globalAlpha = 1;
+      }
+
+      // Draw overlay canvas (routes, members, labels)
+      const or = overlay.getBoundingClientRect();
+      cx.drawImage(overlay, or.left - vpr.left, or.top - vpr.top, or.width, or.height);
+
+      return c.toDataURL("image/png");
+    }
+
+    async function generateRoute() {
+      const members = state.snapshot?.members || [];
+      const rescue = members.find((member) => member.id === $("rescueSelect").value);
+      const target = members.find((member) => member.id === $("targetSelect").value);
+      const algorithm = "rescue_theta";
+      const taskMode = "safety";
+
+      if (!rescue || !target || rescue.id === target.id) {
+        alert("请选择不同的救援人员和目标人员");
+        return;
+      }
+
+      const response = await fetch(`${API_BASE}/path`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          start: rescue.point,
+          end: target.point,
+          coordSys: "preview",
+          algorithm,
+          taskMode
+        })
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        state.route = null;
+        state.routePlannedAt = "";
+        alert(data.message || "救援路线生成失败");
+        return;
+      }
+
+      state.route = {
+        rescueId: rescue.id,
+        rescueName: rescue.name,
+        targetId: target.id,
+        targetName: target.name,
+        path: data.path || [],
+        routes: data.routes || [],
+        summary: data.summary,
+        runtimeMs: data.runtimeMs,
+        plannedAt: new Date().toISOString()
+      };
+      state.routePlannedAt = state.route.plannedAt;
+      state.mapMode = "route";
+
+      renderAll();
+      if (state.route.path.length) focusOnPoints(state.route.path);
+
+      // Export screenshot and upload after animation settles, then save route with screenshot URL
+      setTimeout(async () => {
+        let screenshotUrl = null;
+        try {
+          const screenshotDataUrl = await exportMapToPng();
+          const uploadRes = await fetch(`${API_BASE}/map/screenshot`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ image: screenshotDataUrl })
+          });
+          const uploadData = await uploadRes.json();
+          if (uploadData.success) screenshotUrl = uploadData.url;
+        } catch (e) {
+          console.error("[Screenshot] export/upload failed", e);
+        }
+
+        // Save to backend so App can fetch it (with screenshot if available)
+        fetch(`${API_BASE}/routes/active`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            routes: data.routes || [],
+            members: [
+              { id: rescue.id, name: rescue.name, role: "救援" },
+              { id: target.id, name: target.name, role: "目标" }
+            ],
+            planner: {
+              algorithm: data.planner?.algorithm || algorithm,
+              taskMode: data.planner?.taskMode || taskMode,
+              demName: data.planner?.demName || "",
+              inputCoordSys: data.planner?.inputCoordSys || "preview"
+            },
+            createdBy: "web",
+            screenshotUrl: screenshotUrl
+          })
+        }).catch(() => {});
+      }, 600);
+    }
+
+    function updateFenceButtons() {
+      $("startFenceBtn").textContent = state.fenceDraft.active ? "绘制中..." : "开始绘制";
+      $("startFenceBtn").disabled = state.fenceDraft.active;
+      $("finishFenceBtn").disabled = !state.fenceDraft.active || state.fenceDraft.points.length < 3;
+    }
+
+    function startFenceDrawing() {
+      state.fenceDraft.active = true;
+      state.fenceDraft.points = [];
+      state.fenceDraft.hoverPoint = null;
+      state.mapMode = "members";
+      renderFence(state.snapshot || { fence: null });
+      updateFenceButtons();
+      drawOverlay(performance.now());
+    }
+
+    async function finishFenceDrawing() {
+      if (!state.fenceDraft.active || state.fenceDraft.points.length < 3) return;
+      const response = await fetch(`${API_BASE}/fence`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          coordSys: "preview",
+          path: state.fenceDraft.points
+        })
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        alert(data.message || "围栏保存失败");
+        return;
+      }
+      state.snapshot = data;
+      state.fenceDraft.active = false;
+      state.fenceDraft.points = [];
+      state.fenceDraft.hoverPoint = null;
+      updateFenceButtons();
+      renderAll();
+    }
+
+    async function clearFence() {
+      const response = await fetch(`${API_BASE}/fence`, { method: "DELETE" });
+      if (!response.ok) return;
+      state.snapshot = await response.json();
+      state.fenceDraft.active = false;
+      state.fenceDraft.points = [];
+      state.fenceDraft.hoverPoint = null;
+      updateFenceButtons();
+      renderAll();
+    }
+
+    async function loadHistoryTrack() {
+      const memberId = $("historyMemberSelect").value;
+      const minutes = $("historyRangeSelect").value || "30";
+      if (!memberId) {
+        alert("请先选择回放队员");
+        return;
+      }
+      $("historyState").textContent = "查询中";
+      const response = await fetch(`${API_BASE}/tracks/history?memberId=${encodeURIComponent(memberId)}&minutes=${encodeURIComponent(minutes)}`);
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        state.history.points = [];
+        state.history.summary = null;
+        state.history.playing = false;
+        state.history.playbackIndex = 0;
+        renderAll();
+        alert(data.message || "历史轨迹查询失败");
+        return;
+      }
+      state.history.memberId = memberId;
+      state.history.memberName = data.memberName || memberId;
+      state.history.points = data.points || [];
+      state.history.summary = data.summary || null;
+      state.history.playing = false;
+      state.history.playbackIndex = Math.max(0, (state.history.points || []).length - 1);
+      state.history.lastAdvanceAt = 0;
+      state.history.drawerOpen = true;
+      state.history.view = "track";
+      $("playHistoryBtn").textContent = "开始回放";
+      state.mapMode = "history";
+      renderAll();
+      if (state.history.points.length) {
+        focusOnPoints(state.history.points.map((item) => item.point));
+      }
+    }
+
+    function toggleHistoryPlayback() {
+      if (!state.history.points.length) {
+        alert("请先查询历史轨迹");
+        return;
+      }
+      if (!state.history.playing && state.history.playbackIndex >= state.history.points.length - 1) {
+        state.history.playbackIndex = 0;
+      }
+      state.history.playing = !state.history.playing;
+      state.history.lastAdvanceAt = performance.now();
+      $("playHistoryBtn").textContent = state.history.playing ? "暂停回放" : "开始回放";
+      renderAll();
+    }
+
+    function clearHistoryTrack() {
+      state.history.memberName = "";
+      state.history.points = [];
+      state.history.summary = null;
+      state.history.playing = false;
+      state.history.playbackIndex = 0;
+      state.history.lastAdvanceAt = 0;
+      state.history.drawerOpen = false;
+      $("playHistoryBtn").textContent = "开始回放";
+      if (state.mapMode === "history") state.mapMode = "members";
+      renderAll();
+    }
+
+    function bindEvents() {
+      document.querySelectorAll("[data-mode]").forEach((button) => {
+        button.addEventListener("click", () => {
+          state.mapMode = button.dataset.mode;
+          renderAll();
+        });
+      });
+
+      $("sendCommandBtn").addEventListener("click", sendCommand);
+      $("generateRouteBtn").addEventListener("click", generateRoute);
+      $("loadHistoryBtn").addEventListener("click", loadHistoryTrack);
+      $("playHistoryBtn").addEventListener("click", toggleHistoryPlayback);
+      $("clearHistoryBtn").addEventListener("click", clearHistoryTrack);
+      $("clearRouteBtn").addEventListener("click", () => {
+        state.route = null;
+        state.routePlannedAt = "";
+        state.mapMode = "members";
+        renderAll();
+      });
+      $("startFenceBtn").addEventListener("click", startFenceDrawing);
+      $("finishFenceBtn").addEventListener("click", finishFenceDrawing);
+      $("clearFenceBtn").addEventListener("click", clearFence);
+      $("locateAllBtn").addEventListener("click", () => {
+        if (state.snapshot?.members?.length) {
+          focusOnPoints(state.snapshot.members.map((member) => member.point));
+          state.selectedId = state.snapshot.members[0].id;
+          state.mapMode = "members";
+          renderAll();
+        }
+      });
+      $("resetViewBtn").addEventListener("click", fitImageToViewport);
+      $("baseLayerBtn").addEventListener("click", () => {
+        const order = ["dem", "osm", "hybrid"];
+        state.map.baseLayer = order[(order.indexOf(state.map.baseLayer) + 1) % order.length];
+        applyTransform();
+      });
+      $("heatLayerBtn").addEventListener("click", () => {
+        const order = ["fatigue", "terrain", "composite"];
+        state.heatMode = order[(order.indexOf(state.heatMode) + 1) % order.length];
+        if (state.mapMode !== "heat") state.mapMode = "heat";
+        renderAll();
+      });
+      $("historyDrawerToggle").addEventListener("click", () => {
+        state.history.drawerOpen = !state.history.drawerOpen;
+        renderHistory();
+      });
+      $("historyTrackTab").addEventListener("click", () => {
+        state.history.view = "track";
+        renderHistory();
+      });
+      $("historyVitalsTab").addEventListener("click", () => {
+        state.history.view = "vitals";
+        renderHistory();
+      });
+      updateHeatLayerButton();
+      updateFenceButtons();
+
+      // Logout
+      $("logoutBtn").addEventListener("click", async () => {
+        try {
+          await fetch("/api/logout", { method: "POST" });
+        } catch {}
+        window.location.href = "/login";
+      });
+    }
+
+    async function init() {
+      bindEvents();
+      bindMapInteractions();
+      formatClock();
+      window.setInterval(formatClock, 1000);
+      state.map.animationFrame = requestAnimationFrame(animate);
+
+      try {
+        await loadMapScene();
+        await fetchDashboard();
+        connectStream();
+        connectFrontMqtt();
+        // Fallback polling: SSE can stall or disconnect; refresh every 5s as backup
+        window.setInterval(() => {
+          if (document.hidden) return;
+          fetchDashboard().catch(() => {});
+        }, 5000);
+      } catch (error) {
+        $("mqttStatus").textContent = "后端未连接";
+        console.error(error);
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>

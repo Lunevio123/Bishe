@@ -1,0 +1,22 @@
+# IDE
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# thesis is managed separately
+/thesis/
+
+# Large data files
+/Web/素材/
+/Web/data/roads/hunan/
+/Web/data/offline_tiles/
+*.tif
+*.npy
+*.npz
+*.shp
+*.shx
+*.dbf
+*.zip

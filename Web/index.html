@@ -1,0 +1,703 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>绾?DEM 閲庡璺緞瑙勫垝</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; font-family: "Microsoft YaHei", sans-serif; background: #0d1214; color: #eef3f1; }
+    #app { width: 100vw; height: 100vh; position: relative; }
+    #viewport { position: absolute; inset: 0; overflow: hidden; cursor: grab; background: #101819; }
+    #viewport.dragging { cursor: grabbing; }
+    #layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+    #tileLayer { position: absolute; left: 0; top: 0; pointer-events: none; overflow: hidden; background: #e4e0d4; }
+    .tile-img { position: absolute; width: 256px; height: 256px; image-rendering: auto; }
+    #demImage { display: block; user-select: none; -webkit-user-drag: none; }
+    #roadImage { position: absolute; left: 0; top: 0; pointer-events: none; opacity: 0.84; mix-blend-mode: screen; }
+    #overlay { position: absolute; inset: 0; pointer-events: none; z-index: 8; }
+    .panel, .summary {
+      position: absolute;
+      z-index: 20;
+      background: rgba(12, 18, 20, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 16px;
+      box-shadow: 0 18px 34px rgba(0, 0, 0, 0.24);
+      backdrop-filter: blur(10px);
+    }
+    .panel { top: 14px; left: 14px; width: min(430px, calc(100vw - 28px)); padding: 14px 16px; }
+    .summary { right: 14px; top: 14px; width: min(390px, calc(100vw - 28px)); padding: 14px 16px; max-height: calc(100vh - 28px); overflow: auto; }
+    .title { font-size: 20px; font-weight: 700; margin-bottom: 6px; }
+    .sub { font-size: 13px; line-height: 1.6; color: rgba(238, 243, 241, 0.78); }
+    .actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+    button {
+      border: none;
+      border-radius: 12px;
+      padding: 10px 14px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .primary { background: #f39a59; color: #19120d; }
+    .ghost { background: rgba(255, 255, 255, 0.08); color: #eef3f1; }
+    .metric { display: flex; justify-content: space-between; gap: 12px; margin-top: 6px; font-size: 13px; }
+    .metric strong { color: #fff; }
+    .section { margin-top: 12px; }
+    .section-title { font-size: 14px; font-weight: 700; margin-bottom: 6px; }
+    .list { display: grid; gap: 6px; font-size: 12px; line-height: 1.6; color: rgba(238, 243, 241, 0.82); }
+    .legend { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; font-size: 12px; color: rgba(238, 243, 241, 0.8); }
+    .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 999px; background: rgba(255,255,255,0.06); }
+    .dot { width: 10px; height: 10px; border-radius: 50%; }
+    .hint {
+      position: absolute;
+      left: 14px;
+      bottom: 14px;
+      z-index: 20;
+      padding: 10px 12px;
+      border-radius: 14px;
+      background: rgba(12, 18, 20, 0.8);
+      font-size: 12px;
+      color: rgba(238, 243, 241, 0.76);
+    }
+    a { color: #9ed4ff; }
+    @media (max-width: 900px) {
+      .summary { top: auto; bottom: 14px; right: 14px; left: 14px; width: auto; max-height: 42vh; }
+      .panel { right: 14px; width: auto; }
+      .hint { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="viewport">
+      <div id="layer">
+        <div id="tileLayer"></div>
+        <img id="demImage" alt="DEM Terrain Preview">
+        <img id="roadImage" alt="Road Overlay">
+      </div>
+      <canvas id="overlay"></canvas>
+    </div>
+
+    <div class="panel">
+      <div class="title">绾?DEM 閲庡璺緞瑙勫垝</div>
+      <div class="sub" id="statusBox">姝ｅ湪鍔犺浇 DEM 棰勮...</div>
+      <div class="actions">
+        <button class="primary" id="resetSelectionButton" type="button">娓呯┖閫夌偣</button>
+        <button class="ghost" id="resetViewButton" type="button">閲嶇疆瑙嗗浘</button>
+        <button class="ghost" id="baseLayerButton" type="button">搴曞浘锛欴EM</button>
+      </div>
+      <div class="legend">
+        <span class="chip"><span class="dot" style="background:#00e676"></span>涓昏矾绾匡細浜豢瀹炵嚎</span>
+        <span class="chip"><span class="dot" style="background:#ffd54f"></span>澶囩敤1锛氶粍铏氱嚎</span>
+        <span class="chip"><span class="dot" style="background:#40c4ff"></span>澶囩敤2锛氳摑鐐圭嚎</span>
+        <span class="chip"><span class="dot" style="background:#ff6b6b"></span>鍗遍櫓鍖?/span>
+        <span class="chip"><span class="dot" style="background:#55d27f"></span>鏄撻€氳</span>
+        <span class="chip"><span class="dot" style="background:#f5d75d"></span>涓瓑</span>
+        <span class="chip"><span class="dot" style="background:#f45f42"></span>鍥伴毦</span>
+      </div>
+    </div>
+
+    <div class="summary">
+      <div class="section-title">绠楁硶璇存槑</div>
+      <div class="list" id="algorithmBox">姝ｅ湪鍔犺浇绠楁硶璇存槑...</div>
+    </div>
+
+    <div class="hint">宸﹂敭鐐瑰嚮璁剧疆璧风偣鍜岀粓鐐癸紝鎷栨嫿骞崇Щ锛屾粴杞缉鏀俱€傚浘鏍囦笌鏂囧瓧浼氶殢缂╂斁鑷姩鏀舵暃锛屽嵄闄╁尯浼氭寔缁剦鍐叉彁閱掋€?/div>
+  </div>
+
+  <script src="/static/js/utils.js"></script>
+  <script src="/static/js/coords.js"></script>
+  <script>
+    const state = {
+      demInfo: null,
+      imageLoaded: false,
+      imageWidth: 0,
+      imageHeight: 0,
+      scale: 1,
+      minScale: 0.2,
+      maxScale: 32,
+      offsetX: 0,
+      offsetY: 0,
+      dragStartX: 0,
+      dragStartY: 0,
+      dragMoved: false,
+      dragging: false,
+      startPoint: null,
+      endPoint: null,
+      path: [],
+      routes: [],
+      labels: [],
+      hazards: [],
+      baseLayer: 'hybrid',
+      tileInfo: null,
+      loading: false,
+      animationFrame: null
+    };
+
+    const viewport = document.getElementById('viewport');
+    const layer = document.getElementById('layer');
+    const tileLayer = document.getElementById('tileLayer');
+    const demImage = document.getElementById('demImage');
+    const roadImage = document.getElementById('roadImage');
+    const overlay = document.getElementById('overlay');
+    const statusBox = document.getElementById('statusBox');
+    const algorithmBox = document.getElementById('algorithmBox');
+    const ctx = overlay.getContext('2d');
+
+    function setStatus(text) {
+      statusBox.textContent = text;
+    }
+
+    function applyTransform() {
+      layer.style.transform = `translate(${state.offsetX}px, ${state.offsetY}px) scale(${state.scale})`;
+      roadImage.style.opacity = String(Math.max(0.52, Math.min(0.92, 0.58 + Math.log2(state.scale / state.minScale + 1) * 0.12)));
+      updateBaseLayerVisibility();
+      drawTiles();
+    }
+
+    function updateBaseLayerVisibility() {
+      const showDem = state.baseLayer === 'dem' || state.baseLayer === 'hybrid';
+      const showTiles = state.baseLayer === 'osm' || state.baseLayer === 'hybrid';
+      demImage.style.opacity = showDem ? (state.baseLayer === 'hybrid' ? '0.62' : '1') : '0';
+      tileLayer.style.display = showTiles ? 'block' : 'none';
+      document.getElementById('baseLayerButton').textContent = `搴曞浘锛?{state.baseLayer === 'dem' ? 'DEM' : state.baseLayer === 'osm' ? 'OSM' : '娣峰悎'}`;
+    }
+
+    function fitImageToViewport() {
+      const viewW = viewport.clientWidth;
+      const viewH = viewport.clientHeight;
+      const scaleX = viewW / state.imageWidth;
+      const scaleY = viewH / state.imageHeight;
+      state.scale = Math.min(scaleX, scaleY) * 0.96;
+      state.minScale = state.scale * 0.7;
+      state.maxScale = state.scale * 32.0;
+      state.offsetX = (viewW - state.imageWidth * state.scale) / 2;
+      state.offsetY = (viewH - state.imageHeight * state.scale) / 2;
+      applyTransform();
+      drawOverlay(performance.now());
+    }
+
+    function normalizedToLngLat(point) {
+      const bounds = state.demInfo.boundsWGS84;
+      const lng = bounds[0] + point[0] * (bounds[2] - bounds[0]);
+      const lat = bounds[3] - point[1] * (bounds[3] - bounds[1]);
+      return [lng, lat];
+    }
+
+    function lngLatToNormalized(lng, lat) {
+      const bounds = state.demInfo.boundsWGS84;
+      return [
+        (lng - bounds[0]) / Math.max(bounds[2] - bounds[0], 1e-9),
+        (bounds[3] - lat) / Math.max(bounds[3] - bounds[1], 1e-9)
+      ];
+    }
+
+    function chooseTileZoom() {
+      const info = state.tileInfo;
+      if (!info || !info.available) return null;
+      const ratio = state.scale / Math.max(state.minScale, 1e-9);
+      let desired = info.minZoom;
+      if (ratio > 1.25) desired += 1;
+      if (ratio > 2.4) desired += 2;
+      if (ratio > 4.2) desired += 3;
+      return Math.max(info.minZoom, Math.min(info.maxZoom, desired));
+    }
+
+    function drawTiles() {
+      if (!state.imageLoaded || !state.tileInfo || state.baseLayer === 'dem') {
+        tileLayer.innerHTML = '';
+        return;
+      }
+      const zoom = chooseTileZoom();
+      if (zoom === null) return;
+
+      tileLayer.style.width = `${state.imageWidth}px`;
+      tileLayer.style.height = `${state.imageHeight}px`;
+
+      const viewW = viewport.clientWidth;
+      const viewH = viewport.clientHeight;
+      const left = Math.max(0, (-state.offsetX) / state.scale);
+      const top = Math.max(0, (-state.offsetY) / state.scale);
+      const right = Math.min(state.imageWidth, (viewW - state.offsetX) / state.scale);
+      const bottom = Math.min(state.imageHeight, (viewH - state.offsetY) / state.scale);
+
+      const nw = normalizedToLngLat([left / state.imageWidth, top / state.imageHeight]);
+      const se = normalizedToLngLat([right / state.imageWidth, bottom / state.imageHeight]);
+      const [x0, y0] = lngLatToTile(nw[0], nw[1], zoom);
+      const [x1, y1] = lngLatToTile(se[0], se[1], zoom);
+      const minX = Math.floor(Math.min(x0, x1)) - 1;
+      const maxX = Math.ceil(Math.max(x0, x1)) + 1;
+      const minY = Math.floor(Math.min(y0, y1)) - 1;
+      const maxY = Math.ceil(Math.max(y0, y1)) + 1;
+
+      const fragment = document.createDocumentFragment();
+      for (let x = minX; x <= maxX; x++) {
+        for (let y = minY; y <= maxY; y++) {
+          const [lngA, latA] = tileToLngLat(x, y, zoom);
+          const [lngB, latB] = tileToLngLat(x + 1, y + 1, zoom);
+          const n0 = lngLatToNormalized(lngA, latA);
+          const n1 = lngLatToNormalized(lngB, latB);
+          const tileLeft = n0[0] * state.imageWidth;
+          const tileTop = n0[1] * state.imageHeight;
+          const tileWidth = (n1[0] - n0[0]) * state.imageWidth;
+          const tileHeight = (n1[1] - n0[1]) * state.imageHeight;
+          if (tileLeft > state.imageWidth || tileTop > state.imageHeight || tileLeft + tileWidth < 0 || tileTop + tileHeight < 0) continue;
+
+          const img = document.createElement('img');
+          img.className = 'tile-img';
+          img.src = `/tiles/${zoom}/${x}/${y}.png`;
+          img.onerror = () => { img.style.display = 'none'; };
+          img.style.left = `${tileLeft}px`;
+          img.style.top = `${tileTop}px`;
+          img.style.width = `${tileWidth}px`;
+          img.style.height = `${tileHeight}px`;
+          img.loading = 'lazy';
+          fragment.appendChild(img);
+        }
+      }
+      tileLayer.replaceChildren(fragment);
+    }
+
+    function normalizedToPixel(point) {
+      return [
+        point[0] * state.imageWidth * state.scale + state.offsetX,
+        point[1] * state.imageHeight * state.scale + state.offsetY
+      ];
+    }
+
+    function currentLabelBudget() {
+      const ratio = state.scale / state.minScale;
+      if (ratio < 1.1) return 14;
+      if (ratio < 1.6) return 28;
+      if (ratio < 2.2) return 52;
+      return 120;
+    }
+
+    function drawMarker(point, color, label, pulse) {
+      const [x, y] = normalizedToPixel(point);
+      const r = 7.5 + pulse * 1.2;
+      ctx.beginPath();
+      ctx.fillStyle = color;
+      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+      ctx.lineWidth = 1.8;
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 12px Microsoft YaHei';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, x, y);
+    }
+
+    function drawHazards(time) {
+      const pulse = (Math.sin(time / 480) + 1) / 2;
+      state.hazards.forEach(zone => {
+        const alpha = 0.12 + zone.severity * 0.18 + pulse * 0.05;
+        const borderAlpha = 0.35 + zone.severity * 0.35;
+        ctx.beginPath();
+        zone.path.forEach((point, index) => {
+          const [x, y] = normalizedToPixel(point);
+          if (index === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.closePath();
+        ctx.fillStyle = `rgba(255, 94, 94, ${alpha.toFixed(3)})`;
+        ctx.strokeStyle = `rgba(255, 181, 181, ${borderAlpha.toFixed(3)})`;
+          ctx.lineWidth = 1.5;
+        ctx.fill();
+        ctx.stroke();
+
+        if (state.scale / state.minScale > 1.15) {
+          const [lx, ly] = normalizedToPixel(zone.anchor);
+          ctx.save();
+          ctx.font = '11px Microsoft YaHei';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.strokeStyle = 'rgba(30,16,16,0.86)';
+          ctx.lineWidth = 3;
+          ctx.strokeText(zone.label, lx + 5, ly);
+          ctx.fillStyle = 'rgba(255, 226, 226, 0.96)';
+          ctx.fillText(zone.label, lx + 5, ly);
+          ctx.restore();
+        }
+      });
+    }
+
+    function drawRouteSegment(from, to, color, width, alpha, dash = []) {
+      const [x1, y1] = normalizedToPixel(from);
+      const [x2, y2] = normalizedToPixel(to);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.setLineDash([]);
+      ctx.strokeStyle = 'rgba(7, 12, 14, 0.56)';
+      ctx.lineWidth = width + 3.2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.setLineDash(dash);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawRouteLabel(point, text, color) {
+      const [x, y] = normalizedToPixel(point);
+      ctx.save();
+      ctx.font = 'bold 12px Microsoft YaHei';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const paddingX = 7;
+      const width = ctx.measureText(text).width + paddingX * 2;
+      const height = 22;
+      const bx = x - width / 2;
+      const by = y - height / 2;
+      ctx.fillStyle = 'rgba(10, 16, 18, 0.78)';
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, width, height, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.fillText(text, x, y + 0.5);
+      ctx.restore();
+    }
+
+    function simplifySegmentsForOverview(route) {
+      if (!route.path || route.path.length < 2) return [];
+      const step = Math.max(1, Math.ceil(route.path.length / 42));
+      const points = [];
+      for (let index = 0; index < route.path.length; index += step) {
+        points.push(route.path[index]);
+      }
+      if (points[points.length - 1] !== route.path[route.path.length - 1]) {
+        points.push(route.path[route.path.length - 1]);
+      }
+      return points.slice(0, -1).map((point, index) => ({
+        from: point,
+        to: points[index + 1],
+        difficulty: 'overview'
+      }));
+    }
+
+    function drawRoutes(time) {
+      const zoomRatio = state.scale / Math.max(state.minScale, 1e-9);
+      const overview = zoomRatio < 1.9;
+      const routeBaseStyles = {
+        primary: { width: overview ? 2.6 : 4.4, dash: [], color: '#00e676', alpha: 0.98, label: '涓昏矾' },
+        alternate_1: { width: overview ? 1.8 : 2.8, dash: overview ? [7, 6] : [10, 7], color: '#ffd54f', alpha: 0.9, label: '澶?' },
+        alternate_2: { width: overview ? 1.8 : 2.8, dash: overview ? [2, 7] : [3, 8], color: '#40c4ff', alpha: 0.88, label: '澶?' }
+      };
+
+      const routesToDraw = state.routes.length ? state.routes : (state.path.length ? [{ kind: 'primary', path: state.path }] : []);
+      routesToDraw.forEach(route => {
+        const style = routeBaseStyles[route.kind] || routeBaseStyles.primary;
+        const segments = overview
+          ? simplifySegmentsForOverview(route)
+          : (route.segments && route.segments.length ? route.segments : null);
+        const fallbackSegments = !segments && route.path ? route.path.slice(0, -1).map((point, index) => ({
+          from: point,
+          to: route.path[index + 1],
+          difficulty: route.kind === 'primary' ? 'hard' : 'medium'
+        })) : [];
+        (segments || fallbackSegments).forEach(segment => {
+          drawRouteSegment(segment.from, segment.to, style.color, style.width, style.alpha, style.dash);
+        });
+
+        const labelPath = route.path && route.path.length ? route.path : null;
+        if (labelPath && (!overview || route.kind === 'primary' || state.scale / state.minScale > 1.2)) {
+          const labelIndex = route.kind === 'primary'
+            ? Math.floor(labelPath.length * 0.45)
+            : Math.floor(labelPath.length * (route.kind === 'alternate_1' ? 0.55 : 0.35));
+          drawRouteLabel(labelPath[Math.max(0, Math.min(labelPath.length - 1, labelIndex))], style.label, style.color);
+        }
+      });
+      ctx.setLineDash([]);
+      ctx.lineDashOffset = 0;
+      ctx.shadowBlur = 0;
+    }
+
+    function drawLabels() {
+      const colors = {
+        place: 'rgba(255,255,255,0.92)',
+        road: 'rgba(255,232,178,0.9)',
+        water: 'rgba(168,230,255,0.95)',
+        hospital: 'rgba(255,186,186,0.95)',
+        police: 'rgba(170,206,255,0.95)',
+        clinic: 'rgba(255,205,205,0.92)'
+      };
+
+      const labelBudget = currentLabelBudget();
+      const visible = state.labels.slice(0, labelBudget);
+      visible.forEach(label => {
+        const [x, y] = normalizedToPixel(label.point);
+        ctx.save();
+        const isPlace = label.kind === 'place';
+        ctx.font = `${isPlace ? 12 : 10}px Microsoft YaHei`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.strokeStyle = 'rgba(14,20,22,0.78)';
+        ctx.lineWidth = 3;
+        ctx.strokeText(label.text, x + 5, y);
+        ctx.fillStyle = colors[label.kind] || 'rgba(232,238,244,0.82)';
+        ctx.fillText(label.text, x + 5, y);
+        ctx.restore();
+      });
+    }
+
+    function drawOverlay(time = 0) {
+      const dpr = window.devicePixelRatio || 1;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, overlay.width / dpr, overlay.height / dpr);
+      drawHazards(time);
+      drawRoutes(time);
+      drawLabels();
+      const pulse = (Math.sin(time / 420) + 1) / 2;
+      if (state.startPoint) drawMarker(state.startPoint, '#28956f', '璧?, pulse);
+      if (state.endPoint) drawMarker(state.endPoint, '#d65243', '缁?, pulse);
+    }
+
+    function animate(time) {
+      if (state.imageLoaded) {
+        drawOverlay(time);
+      }
+      state.animationFrame = requestAnimationFrame(animate);
+    }
+
+    function redrawCanvasSize() {
+      const dpr = window.devicePixelRatio || 1;
+      overlay.width = Math.max(1, Math.round(viewport.clientWidth * dpr));
+      overlay.height = Math.max(1, Math.round(viewport.clientHeight * dpr));
+      overlay.style.width = `${viewport.clientWidth}px`;
+      overlay.style.height = `${viewport.clientHeight}px`;
+      drawOverlay(performance.now());
+    }
+
+    function resetSelection() {
+      state.startPoint = null;
+      state.endPoint = null;
+      state.path = [];
+      state.routes = [];
+      drawOverlay(performance.now());
+      setStatus('宸叉竻绌洪€夌偣锛岃閲嶆柊閫夋嫨璧风偣鍜岀粓鐐广€?);
+    }
+
+    function renderSummary(data) {
+      const notes = state.demInfo.algorithmNotes;
+      const worst = data && data.summary.worst_point ? data.summary.worst_point : null;
+      const summary = data ? `
+        <div class="section">
+          <div class="section-title">鏈瑙勫垝缁撴灉</div>
+          <div class="metric"><span>绠楁硶</span><strong>${data.summary.algorithm_label}</strong></div>
+          <div class="metric"><span>璺嚎闀垮害</span><strong>${data.summary.distance_km} km</strong></div>
+          <div class="metric"><span>绱鐖崌</span><strong>${data.summary.elevation_gain_m} m</strong></div>
+          <div class="metric"><span>鏈€澶у潯搴?/span><strong>${data.summary.max_slope_deg}掳</strong></div>
+          <div class="metric"><span>骞冲潎鍙€氳鎬?/span><strong>${Math.round(data.summary.avg_passability * 100)}%</strong></div>
+          <div class="metric"><span>閬撹矾鏀拺搴?/span><strong>${Math.round(data.summary.road_support * 100)}%</strong></div>
+          <div class="metric"><span>瑙勫垝鑰楁椂</span><strong>${data.runtimeMs} ms</strong></div>
+          <div class="metric"><span>澶囬€夎矾绾?/span><strong>${Math.max((data.routes || []).length - 1, 0)} 鏉?/strong></div>
+        </div>
+        <div class="section">
+          <div class="section-title">鏁戞彺鐮斿垽</div>
+          <div class="metric"><span>鏈€闅剧偣</span><strong>${worst ? worst.reason : '鏆傛棤'}</strong></div>
+          <div class="metric"><span>鏈€闅炬鍧″害</span><strong>${worst ? `${worst.maxSlope}掳` : '-'}</strong></div>
+          <div class="metric"><span>璺嚎闅剧偣浠ｄ环</span><strong>${worst ? worst.avgCost : '-'}</strong></div>
+          <div class="metric"><span>璺嚎棰滆壊</span><strong>缁?榛?绾?= 鏄?涓?闅?/strong></div>
+        </div>
+      ` : '';
+
+      algorithmBox.innerHTML = `
+        <div class="list">
+          <div><strong>${notes.default.name}</strong>锛?{notes.default.why}</div>
+          <div>褰撳墠浠ｄ环鍥犲瓙锛?{notes.default.costs.join('銆?)}</div>
+          <div>${notes.default.limits}</div>
+        </div>
+        ${summary}
+        <div class="section">
+          <div class="section-title">鏇撮€傚悎閲庡鏁戞彺鐨勬浛浠ｈ矾绾?/div>
+          <div class="list">
+            ${notes.alternatives.map(item => `<div><strong>${item.name}</strong>锛?{item.fit}<br><a href="${item.source}" target="_blank" rel="noreferrer">${item.source}</a></div>`).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function screenToNormalized(clientX, clientY) {
+      const rect = viewport.getBoundingClientRect();
+      const localX = (clientX - rect.left - state.offsetX) / state.scale;
+      const localY = (clientY - rect.top - state.offsetY) / state.scale;
+      return [
+        Math.max(0, Math.min(1, localX / state.imageWidth)),
+        Math.max(0, Math.min(1, localY / state.imageHeight))
+      ];
+    }
+
+    async function computePath() {
+      if (!state.startPoint || !state.endPoint || state.loading) return;
+      state.loading = true;
+      setStatus('姝ｅ湪鍩轰簬 DEM銆佽矾缃戜笌鍗遍櫓鍖鸿繘琛?Rescue Theta* 瑙勫垝...');
+
+      try {
+        const response = await fetch('/api/path', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ start: state.startPoint, end: state.endPoint })
+        });
+        const data = await response.json();
+        if (!response.ok || !data.success) {
+          throw new Error(data.message || '瑙勫垝澶辫触');
+        }
+        state.path = data.path || [];
+        state.routes = data.routes || [];
+        renderSummary(data);
+        setStatus(`瑙勫垝瀹屾垚锛?{data.summary.algorithm_label}锛屽凡鐢熸垚 ${(data.routes || []).length} 鏉¤矾绾裤€俙);
+        // Share the planned route with App
+        fetch('/api/routes/active', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            routes: data.routes,
+            members: [],
+            planner: data.planner,
+            createdBy: 'web'
+          })
+        }).catch(() => {});
+      } catch (error) {
+        setStatus(`瑙勫垝澶辫触锛?{error.message}`);
+      } finally {
+        state.loading = false;
+      }
+    }
+
+    function handleCanvasClick(event) {
+      if (state.loading || state.dragMoved) return;
+      const point = screenToNormalized(event.clientX, event.clientY);
+      if (!state.startPoint || (state.startPoint && state.endPoint)) {
+        state.startPoint = point;
+        state.endPoint = null;
+        state.path = [];
+        state.routes = [];
+        setStatus('璧风偣宸茶缃紝璇风偣鍑荤粓鐐广€?);
+      } else {
+        state.endPoint = point;
+        setStatus('缁堢偣宸茶缃紝寮€濮嬭鍒掋€?);
+        computePath();
+      }
+      drawOverlay(performance.now());
+    }
+
+    function zoomAt(clientX, clientY, factor) {
+      const rect = viewport.getBoundingClientRect();
+      const px = clientX - rect.left;
+      const py = clientY - rect.top;
+      const imageX = (px - state.offsetX) / state.scale;
+      const imageY = (py - state.offsetY) / state.scale;
+      const nextScale = Math.max(state.minScale, Math.min(state.maxScale, state.scale * factor));
+      state.offsetX = px - imageX * nextScale;
+      state.offsetY = py - imageY * nextScale;
+      state.scale = nextScale;
+      applyTransform();
+    }
+
+    async function loadDem() {
+      const response = await fetch('/api/dem-info');
+      const info = await response.json();
+      if (!response.ok || !info.success) {
+        throw new Error(info.message || 'DEM 淇℃伅璇诲彇澶辫触');
+      }
+      state.demInfo = info;
+      state.labels = info.labels || [];
+      state.hazards = info.hazards || [];
+      state.tileInfo = info.tiles || null;
+      renderSummary(null);
+
+      return new Promise((resolve, reject) => {
+        demImage.onload = () => {
+          state.imageLoaded = true;
+          state.imageWidth = demImage.naturalWidth;
+          state.imageHeight = demImage.naturalHeight;
+          redrawCanvasSize();
+          fitImageToViewport();
+          updateBaseLayerVisibility();
+          if (info.roadsLoaded) {
+            roadImage.src = '/api/roads-preview?t=' + Date.now();
+          }
+          setStatus(`褰撳墠浣跨敤 ${info.name}锛屽簳鍥炬潵鑷?DEM锛屾湰鍦板凡鍙犲姞 OSM 璺綉涓庡嵄闄╁尯銆俙);
+          resolve();
+        };
+        demImage.onerror = () => reject(new Error('DEM 棰勮鍥惧姞杞藉け璐?));
+        demImage.src = '/api/dem-preview?t=' + Date.now();
+      });
+    }
+
+    function bindInteractions() {
+      viewport.addEventListener('mousedown', event => {
+        state.dragging = true;
+        state.dragMoved = false;
+        state.dragStartX = event.clientX - state.offsetX;
+        state.dragStartY = event.clientY - state.offsetY;
+        viewport.classList.add('dragging');
+      });
+
+      window.addEventListener('mousemove', event => {
+        if (!state.dragging) return;
+        state.dragMoved = true;
+        state.offsetX = event.clientX - state.dragStartX;
+        state.offsetY = event.clientY - state.dragStartY;
+        applyTransform();
+      });
+
+      window.addEventListener('mouseup', event => {
+        if (!state.dragging) return;
+        viewport.classList.remove('dragging');
+        state.dragging = false;
+        const moved = state.dragMoved;
+        setTimeout(() => { state.dragMoved = false; }, 0);
+        if (!moved) handleCanvasClick(event);
+      });
+
+      viewport.addEventListener('wheel', event => {
+        event.preventDefault();
+        zoomAt(event.clientX, event.clientY, event.deltaY < 0 ? 1.12 : 0.9);
+      }, { passive: false });
+
+      window.addEventListener('resize', () => {
+        if (state.imageLoaded) fitImageToViewport();
+      });
+    }
+
+    async function init() {
+      document.getElementById('resetSelectionButton').addEventListener('click', resetSelection);
+      document.getElementById('resetViewButton').addEventListener('click', () => {
+        if (state.imageLoaded) fitImageToViewport();
+      });
+      document.getElementById('baseLayerButton').addEventListener('click', () => {
+        const order = ['dem', 'osm', 'hybrid'];
+        state.baseLayer = order[(order.indexOf(state.baseLayer) + 1) % order.length];
+        updateBaseLayerVisibility();
+        drawTiles();
+      });
+      bindInteractions();
+      state.animationFrame = requestAnimationFrame(animate);
+
+      try {
+        await loadDem();
+      } catch (error) {
+        setStatus(`鍒濆鍖栧け璐ワ細${error.message}`);
+      }
+    }
+
+    window.onload = init;
+  </script>
+</body>
+</html>

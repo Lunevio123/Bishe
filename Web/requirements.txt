@@ -1,0 +1,9 @@
+flask
+flask-cors
+numpy
+pyproj
+tifffile
+imagecodecs
+Pillow
+pyshp
+paho-mqtt
